@@ -18,9 +18,11 @@ namespace MutualFund.Scheme.Application.UseCases.Queries
 
         public async Task<HolidayStatusDto> ExecuteAsync()
         {
-            for (int daysBack = 1; daysBack <= 7; daysBack++)
+            var todayIst = GetIstToday();
+
+            for (int daysBack = 0; daysBack <= 7; daysBack++)
             {
-                var dateToCheck = DateTime.Today.AddDays(-daysBack);
+                var dateToCheck = todayIst.AddDays(-daysBack);
 
                 if (dateToCheck.DayOfWeek == DayOfWeek.Saturday ||
                     dateToCheck.DayOfWeek == DayOfWeek.Sunday)
@@ -31,9 +33,11 @@ namespace MutualFund.Scheme.Application.UseCases.Queries
 
                 if (holiday is not null)
                 {
-                    var label = daysBack == 1
-                        ? "Yesterday"
-                        : holiday.HolidayDate.ToString("dd MMM yyyy");
+                    var label = daysBack == 0
+                        ? "Today"
+                        : daysBack == 1
+                            ? "Yesterday"
+                            : holiday.HolidayDate.ToString("dd MMM yyyy");
 
                     _logger.LogInformation(
                         "Holiday detected for {Date} — daysBack={DaysBack}",
@@ -47,7 +51,10 @@ namespace MutualFund.Scheme.Application.UseCases.Queries
                                   $"You are viewing previous trading day records."
                     };
                 }
-                break;
+
+                // Stop once we hit the most recent prior trading day (don't skip past trading days)
+                if (daysBack >= 1)
+                    break;
             }
 
             return new HolidayStatusDto
@@ -55,6 +62,18 @@ namespace MutualFund.Scheme.Application.UseCases.Queries
                 IsHoliday = false,
                 Message = "Today is a trading day. Showing latest NAV data."
             };
+        }
+
+        private static DateTime GetIstToday()
+        {
+            try
+            {
+                return TimeZoneInfo.ConvertTime(DateTime.UtcNow, TimeZoneInfo.FindSystemTimeZoneById("India Standard Time")).Date;
+            }
+            catch
+            {
+                return TimeZoneInfo.ConvertTime(DateTime.UtcNow, TimeZoneInfo.FindSystemTimeZoneById("Asia/Kolkata")).Date;
+            }
         }
     }
 }

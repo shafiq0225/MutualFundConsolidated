@@ -20,8 +20,7 @@ namespace MutualFundNav.Infrastructure.Helpers
 
         public async Task<DateTime> GetTargetNavDateAsync()
         {
-            var tz = GetIstTimeZone();
-            var todayIst = TimeZoneInfo.ConvertTime(DateTime.UtcNow, tz).Date;
+            var todayIst = GetIstToday();
             var candidate = todayIst.AddDays(-1);
 
             while (!await IsTradingDayAsync(candidate))
@@ -31,6 +30,12 @@ namespace MutualFundNav.Infrastructure.Helpers
             }
 
             return candidate;
+        }
+
+        public static DateTime GetIstToday()
+        {
+            var tz = GetIstTimeZone();
+            return TimeZoneInfo.ConvertTime(DateTime.UtcNow, tz).Date;
         }
 
         private static TimeZoneInfo GetIstTimeZone()

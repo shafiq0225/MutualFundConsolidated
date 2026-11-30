@@ -52,7 +52,7 @@ namespace MutualFundNav.API.Controllers
             var latest = await _uow.NavFiles.GetLatestDateAsync();
             if (latest.HasValue && targetDate <= latest.Value && !replace)
             {
-                targetDate = latest.Value.AddDays(1);
+                targetDate = await GetNextTradingDayAsync(latest.Value.AddDays(1));
             }
 
             _logger.LogInformation("Manual trigger for NAV date {Date}",
@@ -170,9 +170,21 @@ namespace MutualFundNav.API.Controllers
             var latest = await _uow.NavFiles.GetLatestDateAsync();
             if (latest.HasValue && date <= latest.Value)
             {
-                date = latest.Value.AddDays(1);
+                date = await GetNextTradingDayAsync(latest.Value.AddDays(1));
             }
             return Ok(new { targetDate = date.ToString("yyyy-MM-dd") });
+        }
+
+        private async Task<DateTime> GetNextTradingDayAsync(DateTime startDate)
+        {
+            var candidate = startDate.Date;
+            for (int i = 0; i < 14; i++)
+            {
+                if (await _dateHelper.IsTradingDayAsync(candidate))
+                    return candidate;
+                candidate = candidate.AddDays(1);
+            }
+            return startDate.Date;
         }
 
         /// <summary>Returns the latest NAV date stored in the database.</summary>
