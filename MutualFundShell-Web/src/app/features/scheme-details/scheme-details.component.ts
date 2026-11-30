@@ -272,6 +272,6 @@ export class SchemeDetailsComponent implements OnInit, AfterViewInit, OnDestroy 
   }
 
   goBack(): void {
-    this.router.navigate(['/nav']);
+    this.router.navigate(['/nav-comparison']);
   }
 }
