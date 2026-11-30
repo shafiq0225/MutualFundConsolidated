@@ -202,7 +202,7 @@ namespace MutualFundNav.API.Workers
             IUnitOfWork uow,
             string triggerSource)
         {
-            var today = DateTime.Today;
+            var today = MutualFundNav.Infrastructure.Helpers.DateHelper.GetIstToday();
             if (today.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday) return;
 
             bool isTradingDay = await dateHelper.IsTradingDayAsync(today);

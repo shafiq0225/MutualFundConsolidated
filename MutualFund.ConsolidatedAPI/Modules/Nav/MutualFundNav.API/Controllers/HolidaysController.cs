@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Mvc;
 using MutualFundNav.Domain.Interfaces;
+using MutualFundNav.Infrastructure.Helpers;
 
 namespace MutualFundNav.API.Controllers
 {
@@ -47,7 +48,13 @@ namespace MutualFundNav.API.Controllers
         [HttpGet("{year:int}")]
         public async Task<IActionResult> GetHolidaysForYear(int year)
         {
-            var holidays = await _uow.MarketHolidays.GetHolidaysForYearAsync(year);
+            var holidays = (await _uow.MarketHolidays.GetHolidaysForYearAsync(year)).ToList();
+            if (holidays.Count == 0)
+            {
+                await _holidayFetcher.FetchHolidaysForYearAsync(year);
+                holidays = (await _uow.MarketHolidays.GetHolidaysForYearAsync(year)).ToList();
+            }
+
             return Ok(holidays.Select(h => new
             {
                 date = h.HolidayDate.ToString("yyyy-MM-dd"),
@@ -62,7 +69,7 @@ namespace MutualFundNav.API.Controllers
         [HttpGet("today")]
         public async Task<IActionResult> TodayStatus()
         {
-            var today = DateTime.Today;
+            var today = DateHelper.GetIstToday();
 
             // Weekend is considered non-trading
             if (today.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday)
