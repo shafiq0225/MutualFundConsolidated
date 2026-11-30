@@ -161,16 +161,24 @@ export class InvestorComponent implements OnInit {
   // ── Data loading ──────────────────────────────────────────────
   loadAll(): void {
     this.loading = true;
+    const isRegularUser = this.auth.currentUser()?.role === 'User';
 
     forkJoin({
       overview: this.familyService.getOverview(),
-      holdings: this.holdingsService.getAll()
+      holdings: this.holdingsService.getAll(),
+      groups: isRegularUser
+        ? of([])
+        : this.authFamilyService.getAllGroups().pipe(catchError(() => of([])))
     }).subscribe({
-      next: ({ overview, holdings }) => {
+      next: ({ overview, holdings, groups }) => {
         this.overview = overview;
         this.allHoldings = holdings;
-        if (this.auth.currentUser()?.role !== 'User') {
-          this.loadRelationships();
+        const anyUserId = overview?.members?.[0]?.investorUserId;
+        if (!isRegularUser && anyUserId && groups.length > 0) {
+          const group = groups.find(g => g.allMembers.some(m => m.userId === anyUserId));
+          const map = new Map<string, AuthFamilyMemberDto>();
+          (group?.allMembers ?? []).forEach(m => map.set(m.userId, m));
+          this.relationshipMap = map;
         }
         this.loadMemberCards(overview);
       },
@@ -221,18 +229,6 @@ export class InvestorComponent implements OnInit {
         this.allCards = [];
         this.rebuildView();
         this.loading = false;
-      }
-    });
-  }
-
-  private loadRelationships(): void {
-    const anyUserId = this.overview?.members?.[0]?.investorUserId;
-    if (!anyUserId) return;
-
-    this.authFamilyService.getRelationshipMapForUser(anyUserId).subscribe({
-      next: (map) => (this.relationshipMap = map),
-      error: () => {
-        /* non-fatal */
       }
     });
   }

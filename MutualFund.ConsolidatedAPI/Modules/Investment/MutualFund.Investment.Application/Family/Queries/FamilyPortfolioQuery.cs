@@ -3,6 +3,7 @@ using MutualFund.Investment.Domain.Common;
 using MutualFund.Investment.Domain.Interfaces;
 using Dapper;
 using MySqlConnector;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 
@@ -13,6 +14,7 @@ namespace MutualFund.Investment.Application.Family.Queries
         private readonly IUnitOfWork _unitOfWork;
         private readonly string _connString;
         private readonly ILogger<FamilyPortfolioQuery> _logger;
+        private readonly IMemoryCache? _cache;
 
         // 5 years + 30-day buffer so the last fetch always has enough history
         private const int NavHistoryDays = 1856;
@@ -20,11 +22,13 @@ namespace MutualFund.Investment.Application.Family.Queries
         public FamilyPortfolioQuery(
             IUnitOfWork unitOfWork,
             IConfiguration configuration,
-            ILogger<FamilyPortfolioQuery> logger)
+            ILogger<FamilyPortfolioQuery> logger,
+            IMemoryCache? cache = null)
         {
             _unitOfWork = unitOfWork;
             _connString = configuration.GetConnectionString("DefaultConnection")!;
             _logger = logger;
+            _cache = cache;
         }
 
         // ── Screen 1: Family Overview ──────────────────────────────
@@ -912,6 +916,12 @@ namespace MutualFund.Investment.Application.Family.Queries
             var result = new Dictionary<string, List<NavRecord>>();
             if (!schemeCodes.Any()) return result;
 
+            var cacheKey = "FAMILY_NAV_HIST:" + string.Join(",", schemeCodes.OrderBy(s => s));
+            if (_cache != null && _cache.TryGetValue(cacheKey, out Dictionary<string, List<NavRecord>>? cached) && cached != null)
+            {
+                return cached;
+            }
+
             using var conn = new MySqlConnection(_connString);
 
             // ── Extended to 5Y + buffer ────────────────────────────
@@ -934,6 +944,7 @@ namespace MutualFund.Investment.Application.Family.Queries
                 result[r.SchemeCode].Add(r);
             }
 
+            _cache?.Set(cacheKey, result, TimeSpan.FromMinutes(30));
             return result;
         }
 

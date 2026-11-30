@@ -50,16 +50,17 @@ namespace MutualFund.Investment.Application.Portfolio.Queries
                         });
                 }
 
-                // ── Get latest snapshot per holding ────────────────
-                var rows = new List<PortfolioRowDto>();
+                // ── Get latest snapshot per holding (batched) ──────
+                var snapshotMap = await _unitOfWork.Portfolio
+                    .GetLatestForHoldingsAsync(holdingList.Select(h => h.Id));
 
-                foreach (var holding in holdingList)
-                {
-                    var snapshot = await _unitOfWork.Portfolio
-                        .GetLatestByHoldingAsync(holding.Id);
-
-                    rows.Add(PortfolioMapper.ToRowDto(holding, snapshot));
-                }
+                var rows = holdingList
+                    .Select(holding =>
+                    {
+                        snapshotMap.TryGetValue(holding.Id, out var snapshot);
+                        return PortfolioMapper.ToRowDto(holding, snapshot);
+                    })
+                    .ToList();
 
                 // ── Calculate summary ──────────────────────────────
                 var totalInvested = rows.Sum(r => r.InvestedAmount);
