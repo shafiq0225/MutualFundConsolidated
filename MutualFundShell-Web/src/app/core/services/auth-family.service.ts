@@ -1,6 +1,6 @@
 import { Injectable } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
-import { Observable, map } from 'rxjs';
+import { Observable, map, shareReplay } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import { AuthFamilyGroupDto, AuthFamilyMemberDto } from '../models/auth-family.model';
 
@@ -14,11 +14,23 @@ import { AuthFamilyGroupDto, AuthFamilyMemberDto } from '../models/auth-family.m
 @Injectable({ providedIn: 'root' })
 export class AuthFamilyService {
   private readonly api = `${environment.apiUrl}/api/family`;
+  private readonly cacheTtlMs = 60_000;
+  private cachedGroups$: Observable<AuthFamilyGroupDto[]> | null = null;
+  private cacheTimestamp = 0;
 
   constructor(private http: HttpClient) {}
 
   getAllGroups(): Observable<AuthFamilyGroupDto[]> {
-    return this.http.get<AuthFamilyGroupDto[]>(this.api);
+    const now = Date.now();
+    if (!this.cachedGroups$ || now - this.cacheTimestamp > this.cacheTtlMs) {
+      this.cacheTimestamp = now;
+      this.cachedGroups$ = this.http.get<AuthFamilyGroupDto[]>(this.api).pipe(shareReplay(1));
+    }
+    return this.cachedGroups$;
+  }
+
+  clearCache(): void {
+    this.cachedGroups$ = null;
   }
 
   getGroup(groupId: number): Observable<AuthFamilyGroupDto> {

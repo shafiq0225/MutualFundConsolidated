@@ -212,7 +212,12 @@ builder.Services.AddSwaggerGen(c =>
     });
 });
 
-// ── CORS ──────────────────────────────────────────────────────────
+// ── Response Compression & CORS ───────────────────────────────────
+builder.Services.AddResponseCompression(options =>
+{
+    options.EnableForHttps = true;
+});
+
 var allowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? Array.Empty<string>();
 builder.Services.AddCors(options =>
 {
@@ -226,7 +231,8 @@ builder.Services.AddCors(options =>
             origin.StartsWith("https://localhost:"))
               .AllowAnyHeader()
               .AllowAnyMethod()
-              .AllowCredentials();
+              .AllowCredentials()
+              .SetPreflightMaxAge(TimeSpan.FromHours(24));
     });
 });
 
@@ -398,6 +404,7 @@ using (var scope = app.Services.CreateScope())
 // and returns HTML, breaking the frontend's JSON error parsing.
 app.UseMiddleware<GlobalExceptionMiddleware>();
 
+app.UseResponseCompression();
 app.UseCors("AllowAll");
 app.UseSwagger();
 app.UseSwaggerUI(c =>
