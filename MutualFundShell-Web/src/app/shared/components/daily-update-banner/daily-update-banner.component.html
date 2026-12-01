@@ -1,0 +1,36 @@
+@if (visible() && !dismissed()) {
+  <div class="dub-banner" role="status" aria-live="polite">
+    <div class="dub-main">
+      <svg
+        class="dub-icon"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        aria-hidden="true"
+      >
+        <circle cx="12" cy="12" r="10"></circle>
+        <polyline points="12 6 12 12 16 14"></polyline>
+      </svg>
+      <p class="dub-text">
+        <strong>Showing Previous Day's Data:</strong>
+        Daily NAV &amp; P&amp;L calculations run between 5:00 AM and 5:15 AM IST. Latest figures will update automatically once complete.
+      </p>
+    </div>
+
+    <div class="dub-actions">
+      <span class="dub-pill">Next update: 5:00 &ndash; 5:15 AM IST</span>
+      <button
+        type="button"
+        class="dub-close"
+        (click)="dismiss()"
+        aria-label="Dismiss banner"
+        title="Dismiss"
+      >
+        &times;
+      </button>
+    </div>
+  </div>
+}
