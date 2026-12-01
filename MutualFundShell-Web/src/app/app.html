@@ -12,6 +12,9 @@
       <shell-topbar></shell-topbar>
     }
     <div class="shell-content" [class.full-bleed]="!showChrome()">
+      @if (showChrome() && showDailyUpdateBanner()) {
+        <app-daily-update-banner></app-daily-update-banner>
+      }
       <router-outlet></router-outlet>
     </div>
   </div>

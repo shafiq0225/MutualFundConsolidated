@@ -2,6 +2,8 @@ using MutualFund.Investment.Application.Portfolio.Queries;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using MutualFundNav.API.Services;
+using MutualFundNav.Domain.Interfaces;
+using InvestmentUnitOfWork = MutualFund.Investment.Domain.Interfaces.IUnitOfWork;
 
 namespace MutualFund.Investment.API.Controllers
 {
@@ -14,19 +16,25 @@ namespace MutualFund.Investment.API.Controllers
         private readonly GetAllHoldingsQuery _getAllHoldings;
         private readonly ILogger<PortfolioController> _logger;
         private readonly NavSyncCoordinator? _navSyncCoordinator;
+        private readonly IDateHelper? _dateHelper;
+        private readonly InvestmentUnitOfWork? _uow;
 
         public PortfolioController(
             GetPortfolioQuery getPortfolio,
             GetFamilyPortfolioQuery getFamilyPortfolio,
             GetAllHoldingsQuery getAllHoldings,
             ILogger<PortfolioController> logger,
-            NavSyncCoordinator? navSyncCoordinator = null)
+            NavSyncCoordinator? navSyncCoordinator = null,
+            IDateHelper? dateHelper = null,
+            InvestmentUnitOfWork? uow = null)
         {
             _getPortfolio = getPortfolio;
             _getFamilyPortfolio = getFamilyPortfolio;
             _getAllHoldings = getAllHoldings;
             _logger = logger;
             _navSyncCoordinator = navSyncCoordinator;
+            _dateHelper = dateHelper;
+            _uow = uow;
         }
 
         // ── GET /api/portfolio/me ──────────────────────────────────
@@ -118,6 +126,71 @@ namespace MutualFund.Investment.API.Controllers
                 return BadRequest(new { error = result.ErrorMessage });
 
             return Ok(result.Data);
+        }
+
+        // ── GET /api/portfolio/daily-update-status ─────────────────
+        /// <summary>
+        /// Returns whether the pre-calculation informational banner should be shown.
+        /// Shown only between 12:00 AM and 5:30 AM IST (until daily snapshot completes)
+        /// when the previous calendar day was a market trading day.
+        /// </summary>
+        [HttpGet("daily-update-status")]
+        [Authorize(Policy = "AnyRole")]
+        public async Task<IActionResult> GetDailyUpdateStatus()
+        {
+            var istTz = GetIstTimeZone();
+            var nowIst = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, istTz);
+            var todayIst = nowIst.Date;
+            var yesterdayIst = todayIst.AddDays(-1);
+
+            var isWithinPreUpdateWindow = nowIst.TimeOfDay < new TimeSpan(5, 30, 0);
+            if (!isWithinPreUpdateWindow || _dateHelper is null || _uow is null)
+            {
+                return Ok(BuildDailyUpdateStatus(false, true, false, yesterdayIst, nowIst));
+            }
+
+            var yesterdayWasTradingDay = await _dateHelper.IsTradingDayAsync(yesterdayIst);
+            if (!yesterdayWasTradingDay)
+            {
+                return Ok(BuildDailyUpdateStatus(false, true, false, yesterdayIst, nowIst));
+            }
+
+            var activeHoldings = await _uow.Holdings.GetAllActiveAsync();
+            var isCalculationCompleted = !activeHoldings.Any();
+            if (!isCalculationCompleted)
+            {
+                var latestSnapshots = await _uow.Portfolio.GetAllLatestAsync();
+                isCalculationCompleted = latestSnapshots.Any(s => s.SnapshotDate.Date >= yesterdayIst);
+            }
+
+            return Ok(BuildDailyUpdateStatus(!isCalculationCompleted, isCalculationCompleted, true, yesterdayIst, nowIst));
+        }
+
+        private static object BuildDailyUpdateStatus(
+            bool shouldShowBanner,
+            bool isCalculationCompleted,
+            bool yesterdayWasTradingDay,
+            DateTime targetDate,
+            DateTime nowIst) => new
+        {
+            shouldShowBanner,
+            isCalculationCompleted,
+            yesterdayWasTradingDay,
+            targetDate = targetDate.ToString("yyyy-MM-dd"),
+            currentIstTime = nowIst.ToString("yyyy-MM-dd HH:mm:ss"),
+            scheduleWindowIst = "5:00 AM - 5:15 AM IST"
+        };
+
+        private static TimeZoneInfo GetIstTimeZone()
+        {
+            try
+            {
+                return TimeZoneInfo.FindSystemTimeZoneById("India Standard Time");
+            }
+            catch
+            {
+                return TimeZoneInfo.FindSystemTimeZoneById("Asia/Kolkata");
+            }
         }
     }
 }
