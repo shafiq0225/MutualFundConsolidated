@@ -1,6 +1,7 @@
 using Dapper;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
+using MutualFund.Investment.Application.Orders.Commands;
 using MutualFund.Investment.Application.Orders.Dtos;
 using MutualFund.Investment.Domain.Common;
 using MySqlConnector;
@@ -105,9 +106,9 @@ namespace MutualFund.Investment.Application.Orders.Queries
                     }
                 }
 
-                // Detect same-day duplicates (same Investor + Scheme + Date + Amount)
+                // Detect same-day duplicates within the same folio (Investor + Scheme + Folio + Date + Amount)
                 var dupGroups = orders
-                    .GroupBy(o => $"{o.InvestorUserId}|{o.SchemeCode}|{o.OrderDate:yyyy-MM-dd}|{o.InvestedAmount:F2}")
+                    .GroupBy(o => $"{o.InvestorUserId}|{o.SchemeCode}|{BulkOrderImportService.NormalizeFolio(o.FolioNumber)}|{o.OrderDate:yyyy-MM-dd}|{o.InvestedAmount:F2}")
                     .Where(g => g.Count() > 1)
                     .ToDictionary(g => g.Key, g => g.Select(x => x.OrderNumber).ToList());
 
@@ -132,7 +133,7 @@ namespace MutualFund.Investment.Application.Orders.Queries
                         matchedNav);
 
                     string? dupOrder = null;
-                    var dupKey = $"{o.InvestorUserId}|{o.SchemeCode}|{o.OrderDate:yyyy-MM-dd}|{o.InvestedAmount:F2}";
+                    var dupKey = $"{o.InvestorUserId}|{o.SchemeCode}|{BulkOrderImportService.NormalizeFolio(o.FolioNumber)}|{o.OrderDate:yyyy-MM-dd}|{o.InvestedAmount:F2}";
                     if (dupGroups.TryGetValue(dupKey, out var dupList))
                     {
                         dupOrder = string.Join(", ", dupList.Where(n => n != o.OrderNumber));
