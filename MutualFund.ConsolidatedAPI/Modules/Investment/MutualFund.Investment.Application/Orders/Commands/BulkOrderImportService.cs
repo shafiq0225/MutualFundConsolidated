@@ -288,15 +288,17 @@ namespace MutualFund.Investment.Application.Orders.Commands
             }
 
             var previewRows = new List<BulkImportPreviewRowDto>();
+            var matchedExistingIndices = new HashSet<int>();
 
             foreach (var raw in rawRows)
             {
                 var inv = MatchInvestor(raw.InvestorHint, investors);
                 if (inv == null && !string.IsNullOrWhiteSpace(raw.FolioNumber))
                 {
+                    var normRawFolio = NormalizeFolio(raw.FolioNumber);
                     var folioOwner = existingOrders.FirstOrDefault(e =>
-                        !string.IsNullOrWhiteSpace(e.FolioNumber) &&
-                        string.Equals(e.FolioNumber.Trim(), raw.FolioNumber.Trim(), StringComparison.OrdinalIgnoreCase));
+                        !string.IsNullOrEmpty(normRawFolio) &&
+                        string.Equals(NormalizeFolio(e.FolioNumber), normRawFolio, StringComparison.OrdinalIgnoreCase));
                     if (folioOwner != null)
                     {
                         inv = investors.FirstOrDefault(i =>
@@ -340,16 +342,14 @@ namespace MutualFund.Investment.Application.Orders.Commands
                     continue;
                 }
 
-                // Duplicate detection: same Investor + Scheme + OrderDate + (Amount or Units close)
-                var dup = existingOrders.FirstOrDefault(e =>
-                    string.Equals(e.InvestorUserId, item.InvestorUserId, StringComparison.OrdinalIgnoreCase) &&
-                    string.Equals(e.SchemeCode, item.SchemeCode, StringComparison.OrdinalIgnoreCase) &&
-                    e.OrderDate.Date == item.OrderDate.Date &&
-                    (Math.Abs(e.InvestedAmount - item.InvestedAmount) <= 1.0m ||
-                     (e.UnitsAllotted.HasValue && Math.Abs(e.UnitsAllotted.Value - item.UnitsAllotted) <= 0.05m)));
+                // Duplicate detection: same Investor + Scheme + compatible Folio + OrderDate + (Amount or Units close).
+                // Consumes each matched existing order 1-for-1 so multi-folio and multi-installment same-day SIPs match accurately.
+                int dupIndex = FindMatchingExistingOrderIndex(existingOrders, matchedExistingIndices, item);
 
-                if (dup != null)
+                if (dupIndex >= 0)
                 {
+                    matchedExistingIndices.Add(dupIndex);
+                    var dup = existingOrders[dupIndex];
                     item.Status = "Duplicate";
                     item.DuplicateOrderNumber = dup.OrderNumber;
                     item.StatusNote = $"Already exists ({dup.OrderNumber})";
@@ -432,11 +432,19 @@ namespace MutualFund.Investment.Application.Orders.Commands
             var words = page.GetWords().ToList();
             if (words.Count == 0) return new List<string>();
 
+            var watermarkWordRegex = new Regex(@"^(CAMSCASWS-|Version:|Live-\d+$)", RegexOptions.IgnoreCase);
             var rows = new List<(double Y, List<Word> Words)>();
             foreach (var w in words.OrderByDescending(x => x.BoundingBox.Bottom).ThenBy(x => x.BoundingBox.Left))
             {
+                // Skip rotated vertical margin stamps (e.g. "CAMSCASWS-... Version:V3.5 Live-1018")
+                // so they cannot append numbers like "1018" onto bottom-of-page transaction rows.
+                if (w.Text.Length >= 4 && w.BoundingBox.Height > w.BoundingBox.Width * 1.8)
+                    continue;
+                if (watermarkWordRegex.IsMatch(w.Text))
+                    continue;
+
                 var y = w.BoundingBox.Bottom;
-                var existing = rows.FirstOrDefault(r => Math.Abs(r.Y - y) <= 3.0);
+                var existing = rows.FirstOrDefault(r => Math.Abs(r.Y - y) <= 3.5);
                 if (existing.Words != null)
                 {
                     existing.Words.Add(w);
@@ -447,9 +455,12 @@ namespace MutualFund.Investment.Application.Orders.Commands
                 }
             }
 
+            var footerArtifactRegex = new Regex(@"\s*(?:\bPage\s+\d+\s+of\s+\d+\b|\bCAMSCASWS-\S+|\bVersion:\S+|\bLive-\d+)\s*$", RegexOptions.IgnoreCase);
+
             return rows
                 .OrderByDescending(r => r.Y)
                 .Select(r => string.Join(" ", r.Words.OrderBy(w => w.BoundingBox.Left).Select(w => w.Text)))
+                .Select(l => footerArtifactRegex.Replace(l, string.Empty).Trim())
                 .Where(l => !string.IsNullOrWhiteSpace(l))
                 .ToList();
         }
@@ -504,6 +515,15 @@ namespace MutualFund.Investment.Application.Orders.Commands
                 }
 
                 var schemeMatch = schemeHeaderRegex.Match(line);
+                if (!schemeMatch.Success && !txDateRegex.IsMatch(line) && i + 1 < lines.Count &&
+                    lines[i + 1].Contains("ISIN", StringComparison.OrdinalIgnoreCase))
+                {
+                    var combinedHeader = $"{line} {lines[i + 1].Trim()}";
+                    schemeMatch = schemeHeaderRegex.Match(combinedHeader);
+                    if (schemeMatch.Success)
+                        i++;
+                }
+
                 if (schemeMatch.Success)
                 {
                     currentScheme = schemeMatch.Groups[2].Value.Trim();
@@ -529,60 +549,27 @@ namespace MutualFund.Investment.Application.Orders.Commands
                 if (!TryParseDate(dateStr, out var txDate)) continue;
 
                 // Skip non-purchase / informational lines
-                var lowerRest = rest.ToLowerInvariant();
-                if (lowerRest.Contains("opening balance") ||
-                    lowerRest.Contains("closing balance") ||
-                    lowerRest.Contains("stamp duty") ||
-                    lowerRest.Contains("gross systematic") ||
-                    lowerRest.Contains("redemption") ||
-                    lowerRest.Contains("switch out") ||
-                    lowerRest.Contains("switch-out") ||
-                    lowerRest.Contains("stt") ||
-                    lowerRest.Contains("valuation"))
-                {
+                if (IsNonPurchaseLine(rest))
                     continue;
-                }
 
-                // Extract numbers from the right side of the transaction line
-                var numMatches = numRegex.Matches(rest)
-                    .Cast<Match>()
-                    .Select(m => decimal.TryParse(m.Value.Replace(",", ""), NumberStyles.Any, CultureInfo.InvariantCulture, out var val) ? val : (decimal?)null)
-                    .Where(v => v.HasValue)
-                    .Select(v => v!.Value)
-                    .ToList();
+                var numMatches = ExtractDecimalMatches(rest, numRegex);
+                bool matchedMath = TryExtractTransactionNumbers(numMatches, unitsBeforeNav, out var amount, out var nav, out var units);
 
-                if (numMatches.Count < 3) continue;
-
-                decimal amount = 0, nav = 0, units = 0;
-                bool matchedMath = false;
-
-                // CAMS CAS transaction table ends with: Amount, Units, NAV, UnitBalance (4 numbers)
-                // or Amount, NAV, Units, UnitBalance (when header has NAV before Units)
-                if (numMatches.Count >= 4)
+                // Fallback: if numeric columns wrapped onto the next line within the same page, stitch with next line.
+                if (!matchedMath && i + 1 < lines.Count)
                 {
-                    var a = numMatches[^4];
-                    var col2 = numMatches[^3];
-                    var col3 = numMatches[^2];
-                    var u = unitsBeforeNav ? col2 : col3;
-                    var n = unitsBeforeNav ? col3 : col2;
-                    if (a > 0 && n > 0 && u > 0 && Math.Abs((a / n) - u) <= Math.Max(0.1m, u * 0.02m))
+                    var nextLine = lines[i + 1].Trim();
+                    if (!txDateRegex.IsMatch(nextLine) &&
+                        !folioRegex.IsMatch(nextLine) &&
+                        !nextLine.Contains("ISIN", StringComparison.OrdinalIgnoreCase) &&
+                        !IsNonPurchaseLine(nextLine))
                     {
-                        amount = a; nav = n; units = u;
-                        matchedMath = true;
-                    }
-                }
-
-                if (!matchedMath && numMatches.Count >= 3)
-                {
-                    var a = numMatches[^3];
-                    var col2 = numMatches[^2];
-                    var col3 = numMatches[^1];
-                    var u = unitsBeforeNav ? col2 : col3;
-                    var n = unitsBeforeNav ? col3 : col2;
-                    if (a > 0 && n > 0 && u > 0 && Math.Abs((a / n) - u) <= Math.Max(0.1m, u * 0.02m))
-                    {
-                        amount = a; nav = n; units = u;
-                        matchedMath = true;
+                        var combinedNums = ExtractDecimalMatches($"{rest} {nextLine}", numRegex);
+                        if (TryExtractTransactionNumbers(combinedNums, unitsBeforeNav, out amount, out nav, out units))
+                        {
+                            matchedMath = true;
+                            i++;
+                        }
                     }
                 }
 
@@ -603,6 +590,114 @@ namespace MutualFund.Investment.Application.Orders.Commands
             }
 
             return results;
+        }
+
+        private static bool IsNonPurchaseLine(string text)
+        {
+            var lower = text.ToLowerInvariant();
+            return lower.Contains("opening balance") ||
+                   lower.Contains("closing balance") ||
+                   lower.Contains("stamp duty") ||
+                   lower.Contains("gross systematic") ||
+                   lower.Contains("redemption") ||
+                   lower.Contains("switch out") ||
+                   lower.Contains("switch-out") ||
+                   lower.Contains("stt") ||
+                   lower.Contains("valuation");
+        }
+
+        private static List<decimal> ExtractDecimalMatches(string text, Regex numRegex) =>
+            numRegex.Matches(text)
+                .Cast<Match>()
+                .Select(m => decimal.TryParse(m.Value.Replace(",", ""), NumberStyles.Any, CultureInfo.InvariantCulture, out var val) ? val : (decimal?)null)
+                .Where(v => v.HasValue)
+                .Select(v => v!.Value)
+                .ToList();
+
+        private static bool TryExtractTransactionNumbers(
+            List<decimal> numMatches,
+            bool unitsBeforeNav,
+            out decimal amount,
+            out decimal nav,
+            out decimal units)
+        {
+            amount = 0; nav = 0; units = 0;
+            if (numMatches.Count < 3) return false;
+
+            static bool IsMathMatch(decimal a, decimal col2, decimal col3, bool uFirst, out decimal u, out decimal n)
+            {
+                u = uFirst ? col2 : col3;
+                n = uFirst ? col3 : col2;
+                return a > 0 && n > 0 && u > 0 && Math.Abs((a / n) - u) <= Math.Max(0.1m, u * 0.02m);
+            }
+
+            // Standard CAMS CAS ending: Amount, Units, NAV, UnitBalance
+            if (numMatches.Count >= 4 &&
+                IsMathMatch(numMatches[^4], numMatches[^3], numMatches[^2], unitsBeforeNav, out units, out nav))
+            {
+                amount = numMatches[^4];
+                return true;
+            }
+
+            // 3-number ending: Amount, Units, NAV
+            if (IsMathMatch(numMatches[^3], numMatches[^2], numMatches[^1], unitsBeforeNav, out units, out nav))
+            {
+                amount = numMatches[^3];
+                return true;
+            }
+
+            // Sliding right-to-left scan handles any stray page/margin number at the right edge
+            for (int idx = numMatches.Count - 4; idx >= 0; idx--)
+            {
+                if (IsMathMatch(numMatches[idx], numMatches[idx + 1], numMatches[idx + 2], unitsBeforeNav, out units, out nav))
+                {
+                    amount = numMatches[idx];
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static int FindMatchingExistingOrderIndex(
+            List<ExistingOrderKeyRow> existingOrders,
+            HashSet<int> matchedExistingIndices,
+            BulkImportPreviewRowDto item)
+        {
+            for (int idx = 0; idx < existingOrders.Count; idx++)
+            {
+                if (matchedExistingIndices.Contains(idx)) continue;
+
+                var e = existingOrders[idx];
+                if (string.Equals(e.InvestorUserId, item.InvestorUserId, StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(e.SchemeCode, item.SchemeCode, StringComparison.OrdinalIgnoreCase) &&
+                    FoliosCompatibleForDuplicate(e.FolioNumber, item.FolioNumber) &&
+                    e.OrderDate.Date == item.OrderDate.Date &&
+                    (Math.Abs(e.InvestedAmount - item.InvestedAmount) <= 1.0m ||
+                     (e.UnitsAllotted.HasValue && Math.Abs(e.UnitsAllotted.Value - item.UnitsAllotted) <= 0.05m)))
+                {
+                    return idx;
+                }
+            }
+
+            return -1;
+        }
+
+        private static bool FoliosCompatibleForDuplicate(string? existingFolio, string? incomingFolio)
+        {
+            var a = NormalizeFolio(existingFolio);
+            var b = NormalizeFolio(incomingFolio);
+            return string.IsNullOrEmpty(a) || string.IsNullOrEmpty(b) ||
+                   string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+        }
+
+        internal static string NormalizeFolio(string? folio)
+        {
+            if (string.IsNullOrWhiteSpace(folio)) return string.Empty;
+            var compact = Regex.Replace(folio.Trim(), @"\s+", string.Empty);
+            if (compact.EndsWith("/0", StringComparison.Ordinal))
+                compact = compact[..^2];
+            return compact;
         }
 
         private static InvestorLookupRow? MatchInvestor(string hint, List<InvestorLookupRow> investors)
