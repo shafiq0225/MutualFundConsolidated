@@ -2,6 +2,7 @@ using Dapper;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using MutualFund.Investment.Application.Orders.Dtos;
+using MutualFund.Investment.Application.Portfolio.Dtos;
 using MutualFund.Investment.Domain.Common;
 using MySqlConnector;
 
@@ -223,11 +224,11 @@ namespace MutualFund.Investment.Application.Orders.Commands
                                     currentNav = navHistory[0].NAV;
                             }
 
-                            var currentVal = Math.Round(units * currentNav, 2);
-                            var pnl = Math.Round(currentVal - dto.InvestedAmount, 2);
-                            var pnlPct = dto.InvestedAmount > 0
-                                ? Math.Round((pnl / dto.InvestedAmount) * 100m, 4)
-                                : 0m;
+                            var (currentVal, pnl, pnlPct) = PortfolioMapper.CalculateValuation(
+                                units,
+                                currentNav,
+                                dto.PurchaseNAV,
+                                dto.InvestedAmount);
 
                             await conn.ExecuteAsync(
                                 @"UPDATE portfoliosnapshots

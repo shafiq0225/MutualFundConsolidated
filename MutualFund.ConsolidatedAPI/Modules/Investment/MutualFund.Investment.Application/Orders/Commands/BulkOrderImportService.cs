@@ -4,6 +4,7 @@ using Dapper;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using MutualFund.Investment.Application.Orders.Dtos;
+using MutualFund.Investment.Application.Portfolio.Dtos;
 using MutualFund.Investment.Domain.Common;
 using MySqlConnector;
 using UglyToad.PdfPig;
@@ -186,11 +187,11 @@ namespace MutualFund.Investment.Application.Orders.Commands
 
                     if (latestNavs.TryGetValue(row.SchemeCode, out var currentNav) && currentNav > 0)
                     {
-                        var currentValue = Math.Round(units * currentNav, 2);
-                        var pnl = Math.Round(currentValue - row.InvestedAmount, 2);
-                        var pnlPct = row.InvestedAmount > 0
-                            ? Math.Round((pnl / row.InvestedAmount) * 100m, 4)
-                            : 0m;
+                        var (currentValue, pnl, pnlPct) = PortfolioMapper.CalculateValuation(
+                            units,
+                            currentNav,
+                            row.PurchaseNAV,
+                            row.InvestedAmount);
 
                         await conn.ExecuteAsync(
                             @"INSERT INTO portfoliosnapshots
