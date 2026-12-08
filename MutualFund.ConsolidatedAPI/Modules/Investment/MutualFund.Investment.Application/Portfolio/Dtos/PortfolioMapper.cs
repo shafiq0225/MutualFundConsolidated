@@ -72,5 +72,30 @@ namespace MutualFund.Investment.Application.Portfolio.Dtos
                 SnapshotDate = snapshot?.SnapshotDate
             };
         }
+
+        /// <summary>
+        /// Calculates CurrentValue, ProfitLoss, and ProfitLossPercent for a holding.
+        /// Clamps P&amp;L to 0 (CurrentValue = InvestedAmount) when CurrentNAV matches PurchaseNAV,
+        /// avoiding day-zero rounding drift from 3-decimal registrar/CAS unit rounding.
+        /// </summary>
+        public static (decimal CurrentValue, decimal ProfitLoss, decimal ProfitLossPercent) CalculateValuation(
+            decimal units,
+            decimal currentNav,
+            decimal purchaseNav,
+            decimal investedAmount)
+        {
+            if (purchaseNav > 0m && Math.Abs(currentNav - purchaseNav) < 0.0001m)
+            {
+                return (Math.Round(investedAmount, 2), 0m, 0m);
+            }
+
+            var currentValue = Math.Round(units * currentNav, 2);
+            var profitLoss = Math.Round(currentValue - investedAmount, 2);
+            var profitLossPercent = investedAmount > 0m
+                ? Math.Round((profitLoss / investedAmount) * 100m, 4)
+                : 0m;
+
+            return (currentValue, profitLoss, profitLossPercent);
+        }
     }
 }

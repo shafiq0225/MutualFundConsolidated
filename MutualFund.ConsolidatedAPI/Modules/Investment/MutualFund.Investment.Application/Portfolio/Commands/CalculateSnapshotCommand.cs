@@ -1,3 +1,4 @@
+using MutualFund.Investment.Application.Portfolio.Dtos;
 using MutualFund.Investment.Domain.Common;
 using MutualFund.Investment.Domain.Entities;
 using MutualFund.Investment.Domain.Interfaces;
@@ -94,16 +95,11 @@ namespace MutualFund.Investment.Application.Portfolio.Commands
                     }
 
                     // ── P&L Calculation ────────────────────────────
-                    var currentValue = Math.Round(
-                        holding.Units * currentNAV, 2);
-
-                    var profitLoss = Math.Round(
-                        currentValue - holding.InvestedAmount, 2);
-
-                    var profitLossPercent = holding.InvestedAmount > 0
-                        ? Math.Round(
-                            (profitLoss / holding.InvestedAmount) * 100, 4)
-                        : 0;
+                    var (currentValue, profitLoss, profitLossPercent) = PortfolioMapper.CalculateValuation(
+                        holding.Units,
+                        currentNAV,
+                        holding.PurchaseNAV,
+                        holding.InvestedAmount);
 
                     snapshots.Add(new PortfolioSnapshot
                     {
