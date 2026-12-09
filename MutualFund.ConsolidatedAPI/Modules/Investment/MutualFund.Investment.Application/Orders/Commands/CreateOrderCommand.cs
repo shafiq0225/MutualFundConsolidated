@@ -1,4 +1,5 @@
 ﻿using MutualFund.Investment.Application.Orders.Dtos;
+using MutualFund.Investment.Application.Portfolio.Dtos;
 using MutualFund.Investment.Domain.Common;
 using MutualFund.Investment.Domain.Entities;
 using MutualFund.Investment.Domain.Enums;
@@ -11,13 +12,16 @@ namespace MutualFund.Investment.Application.Orders.Commands
     {
         private readonly IUnitOfWork _unitOfWork;
         private readonly ILogger<CreateOrderCommand> _logger;
+        private readonly INavRateService? _navRateService;
 
         public CreateOrderCommand(
             IUnitOfWork unitOfWork,
-            ILogger<CreateOrderCommand> logger)
+            ILogger<CreateOrderCommand> logger,
+            INavRateService? navRateService = null)
         {
             _unitOfWork = unitOfWork;
             _logger = logger;
+            _navRateService = navRateService;
         }
 
         public async Task<Result<InvestmentOrderDto>> ExecuteAsync(
@@ -66,6 +70,15 @@ namespace MutualFund.Investment.Application.Orders.Commands
                                      "for NEFT/RTGS/IMPS payments.");
                 }
 
+                var resolvedFundName = dto.FundName?.Trim() ?? string.Empty;
+                if (_navRateService != null)
+                {
+                    var fundNames = await _navRateService
+                        .GetLatestFundNamesAsync(new List<string> { dto.SchemeCode });
+                    resolvedFundName = PortfolioMapper.ResolveFundName(
+                        resolvedFundName, fundNames, dto.SchemeCode);
+                }
+
                 // ── Generate Order Number ──────────────────────────
                 var orderNumber = await _unitOfWork.Orders
                     .GenerateOrderNumberAsync();
@@ -86,7 +99,7 @@ namespace MutualFund.Investment.Application.Orders.Commands
                     InvestorName = dto.InvestorName,
                     SchemeCode = dto.SchemeCode,
                     SchemeName = dto.SchemeName,
-                    FundName = dto.FundName,
+                    FundName = resolvedFundName,
                     InvestedAmount = dto.InvestedAmount,
                     PaymentMode = paymentMode,
                     ChequeNumber = dto.ChequeNumber,

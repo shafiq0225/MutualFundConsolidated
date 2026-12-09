@@ -9,5 +9,8 @@
     {
         Task<Dictionary<string, decimal>> GetLatestNavAsync(
             List<string> schemeCodes);
+
+        Task<Dictionary<string, string>> GetLatestFundNamesAsync(
+            List<string> schemeCodes);
     }
 }

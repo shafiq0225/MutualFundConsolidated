@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging;
 using MutualFund.Investment.Application.Orders.Dtos;
 using MutualFund.Investment.Application.Portfolio.Dtos;
 using MutualFund.Investment.Domain.Common;
+using MutualFund.Investment.Domain.Interfaces;
 using MySqlConnector;
 
 namespace MutualFund.Investment.Application.Orders.Commands
@@ -16,13 +17,16 @@ namespace MutualFund.Investment.Application.Orders.Commands
     {
         private readonly string _connString;
         private readonly ILogger<OrderCorrectionService> _logger;
+        private readonly INavRateService? _navRateService;
 
         public OrderCorrectionService(
             IConfiguration configuration,
-            ILogger<OrderCorrectionService> logger)
+            ILogger<OrderCorrectionService> logger,
+            INavRateService? navRateService = null)
         {
             _connString = configuration.GetConnectionString("DefaultConnection")!;
             _logger = logger;
+            _navRateService = navRateService;
         }
 
         public async Task<Result<OrderCorrectionImpactDto>> GetImpactAsync(List<int> orderIds)
@@ -132,6 +136,17 @@ namespace MutualFund.Investment.Application.Orders.Commands
                     return Result<AdminEditOrderResultDto>.Failure($"Order ID {orderId} not found.");
                 }
 
+                var fallbackFundName = !string.IsNullOrWhiteSpace(dto.FundName)
+                    ? dto.FundName.Trim()
+                    : (string.Equals(existing.SchemeCode, dto.SchemeCode, StringComparison.OrdinalIgnoreCase)
+                        ? existing.FundName
+                        : string.Empty);
+                var fundNameMap = _navRateService != null
+                    ? await _navRateService.GetLatestFundNamesAsync(new List<string> { dto.SchemeCode })
+                    : new Dictionary<string, string>();
+                var resolvedFundName = PortfolioMapper.ResolveFundName(
+                    fallbackFundName, fundNameMap, dto.SchemeCode);
+
                 await conn.ExecuteAsync(
                     @"UPDATE investmentorders
                       SET InvestorUserId = @InvestorUserId,
@@ -153,7 +168,7 @@ namespace MutualFund.Investment.Application.Orders.Commands
                         dto.InvestorName,
                         dto.SchemeCode,
                         dto.SchemeName,
-                        dto.FundName,
+                        FundName = resolvedFundName,
                         dto.FolioNumber,
                         OrderDate = dto.OrderDate.Date,
                         dto.InvestedAmount,
@@ -189,7 +204,7 @@ namespace MutualFund.Investment.Application.Orders.Commands
                             dto.InvestorName,
                             dto.SchemeCode,
                             dto.SchemeName,
-                            dto.FundName,
+                            FundName = resolvedFundName,
                             dto.FolioNumber,
                             PurchaseDate = dto.OrderDate.Date,
                             dto.PurchaseNAV,
@@ -250,7 +265,7 @@ namespace MutualFund.Investment.Application.Orders.Commands
                                     dto.InvestorName,
                                     dto.SchemeCode,
                                     dto.SchemeName,
-                                    dto.FundName,
+                                    FundName = resolvedFundName,
                                     dto.InvestedAmount,
                                     CurrentNAV = currentNav,
                                     CurrentValue = currentVal,

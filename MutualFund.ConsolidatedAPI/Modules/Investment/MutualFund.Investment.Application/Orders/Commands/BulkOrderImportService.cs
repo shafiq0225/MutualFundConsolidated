@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging;
 using MutualFund.Investment.Application.Orders.Dtos;
 using MutualFund.Investment.Application.Portfolio.Dtos;
 using MutualFund.Investment.Domain.Common;
+using MutualFund.Investment.Domain.Interfaces;
 using MySqlConnector;
 using UglyToad.PdfPig;
 using UglyToad.PdfPig.Content;
@@ -21,13 +22,16 @@ namespace MutualFund.Investment.Application.Orders.Commands
     {
         private readonly string _connString;
         private readonly ILogger<BulkOrderImportService> _logger;
+        private readonly INavRateService? _navRateService;
 
         public BulkOrderImportService(
             IConfiguration configuration,
-            ILogger<BulkOrderImportService> logger)
+            ILogger<BulkOrderImportService> logger,
+            INavRateService? navRateService = null)
         {
             _connString = configuration.GetConnectionString("DefaultConnection")!;
             _logger = logger;
+            _navRateService = navRateService;
         }
 
         public async Task<Result<BulkImportPreviewResponseDto>> PreviewCasPdfAsync(
@@ -95,6 +99,9 @@ namespace MutualFund.Investment.Application.Orders.Commands
 
                 var schemeCodes = dto.Rows.Select(r => r.SchemeCode).Distinct().ToList();
                 var latestNavs = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
+                var fundNameMap = _navRateService != null
+                    ? await _navRateService.GetLatestFundNamesAsync(schemeCodes)
+                    : new Dictionary<string, string>();
                 if (schemeCodes.Count > 0)
                 {
                     var navRows = await conn.QueryAsync<(string SchemeCode, decimal NAV)>(
@@ -126,6 +133,8 @@ namespace MutualFund.Investment.Application.Orders.Commands
 
                     var now = DateTime.UtcNow;
                     var orderDate = row.OrderDate.Date;
+                    var resolvedFundName = PortfolioMapper.ResolveFundName(
+                        row.FundName, fundNameMap, row.SchemeCode);
 
                     var orderId = await conn.ExecuteScalarAsync<int>(
                         @"INSERT INTO investmentorders
@@ -146,7 +155,7 @@ namespace MutualFund.Investment.Application.Orders.Commands
                             row.InvestorName,
                             row.SchemeCode,
                             row.SchemeName,
-                            row.FundName,
+                            FundName = resolvedFundName,
                             row.InvestedAmount,
                             PaymentMode = string.IsNullOrWhiteSpace(row.PaymentMode) ? "Online" : row.PaymentMode,
                             OrderDate = orderDate,
@@ -173,7 +182,7 @@ namespace MutualFund.Investment.Application.Orders.Commands
                             row.InvestorName,
                             row.SchemeCode,
                             row.SchemeName,
-                            row.FundName,
+                            FundName = resolvedFundName,
                             row.FolioNumber,
                             PurchaseDate = orderDate,
                             row.PurchaseNAV,
@@ -207,7 +216,7 @@ namespace MutualFund.Investment.Application.Orders.Commands
                                 row.InvestorName,
                                 row.SchemeCode,
                                 row.SchemeName,
-                                row.FundName,
+                                FundName = resolvedFundName,
                                 SnapshotDate = today,
                                 CurrentNAV = currentNav,
                                 row.InvestedAmount,
@@ -268,6 +277,9 @@ namespace MutualFund.Investment.Application.Orders.Commands
 
             var schemeCodes = schemes.Select(s => s.SchemeCode).Distinct().ToList();
             var navLookup = new Dictionary<string, List<NavLookupRow>>(StringComparer.OrdinalIgnoreCase);
+            var fundNameMap = _navRateService != null
+                ? await _navRateService.GetLatestFundNamesAsync(schemeCodes)
+                : new Dictionary<string, string>();
             if (schemeCodes.Count > 0)
             {
                 var navRows = await conn.QueryAsync<NavLookupRow>(
@@ -321,7 +333,7 @@ namespace MutualFund.Investment.Application.Orders.Commands
                     InvestorName = inv?.FullName ?? raw.InvestorHint,
                     SchemeCode = sch?.SchemeCode ?? string.Empty,
                     SchemeName = sch?.SchemeName ?? string.Empty,
-                    FundName = sch?.FundName ?? string.Empty,
+                    FundName = PortfolioMapper.ResolveFundName(sch?.FundName, fundNameMap, sch?.SchemeCode),
                     RawSchemeText = raw.SchemeHint,
                     FolioNumber = raw.FolioNumber,
                     InvestedAmount = Math.Round(raw.InvestedAmount, 2),

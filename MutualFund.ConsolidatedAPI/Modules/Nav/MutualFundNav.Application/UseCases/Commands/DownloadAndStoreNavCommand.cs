@@ -1,13 +1,16 @@
 using System.Security.Cryptography;
 using System.Text;
+using Dapper;
 using MutualFundNav.Domain.Common;
 using MutualFundNav.Domain.Contracts;
 using MutualFundNav.Domain.Entities;
 using MutualFundNav.Domain.Enums;
 using MutualFundNav.Domain.Interfaces;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.DependencyInjection;
 using MutualFund.Investment.Application.Portfolio.Commands;
+using MySqlConnector;
 
 namespace MutualFundNav.Application.UseCases.Commands
 {
@@ -234,6 +237,7 @@ namespace MutualFundNav.Application.UseCases.Commands
 
                 var lines = fileContent.Split(new[] { '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries);
                 var toInsert = new List<MutualFund.Scheme.Domain.Entities.DetailedScheme>();
+                var fundNamesByScheme = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                 var receivedAt = DateTime.Now;
                 string currentFundName = string.Empty;
                 string currentFundCode = string.Empty;
@@ -255,6 +259,11 @@ namespace MutualFundNav.Application.UseCases.Commands
 
                     var schemeCode = parts[0].Trim();
                     if (!approvedCodes.Contains(schemeCode)) continue;
+
+                    if (!string.IsNullOrWhiteSpace(currentFundName))
+                    {
+                        fundNamesByScheme[schemeCode] = currentFundName;
+                    }
 
                     DateTime recordNavDate = targetDate.Date;
                     var dateStr = parts[parts.Length - 1].Trim();
@@ -307,6 +316,8 @@ namespace MutualFundNav.Application.UseCases.Commands
                     _logger.LogInformation("No new detailed schemes to insert.");
                 }
 
+                await BackfillSchemeEnrollmentFundNamesAsync(scope.ServiceProvider, fundNamesByScheme);
+
                 // Always invalidate navcomparison_daily cache after sync
                 var memoryCache = _serviceProvider.GetService<Microsoft.Extensions.Caching.Memory.IMemoryCache>();
                 memoryCache?.Remove("navcomparison_daily");
@@ -315,6 +326,41 @@ namespace MutualFundNav.Application.UseCases.Commands
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Failed to perform direct in-process scheme synchronization.");
+            }
+        }
+
+        private async Task BackfillSchemeEnrollmentFundNamesAsync(
+            IServiceProvider sp,
+            Dictionary<string, string> fundNamesByScheme)
+        {
+            if (fundNamesByScheme.Count == 0) return;
+
+            var connStr = sp.GetService<IConfiguration>()?.GetConnectionString("DefaultConnection");
+            if (string.IsNullOrWhiteSpace(connStr)) return;
+
+            var updates = fundNamesByScheme
+                .Where(kv => !string.IsNullOrWhiteSpace(kv.Value))
+                .Select(kv => new { SchemeCode = kv.Key, FundName = kv.Value })
+                .ToList();
+
+            if (updates.Count == 0) return;
+
+            try
+            {
+                using var conn = new MySqlConnection(connStr);
+                await conn.OpenAsync();
+                var affected = await conn.ExecuteAsync(
+                    @"UPDATE schemeenrollments
+                      SET FundName = @FundName
+                      WHERE SchemeCode = @SchemeCode
+                        AND (FundName IS NULL OR FundName <> @FundName)",
+                    updates);
+                if (affected > 0)
+                    _logger.LogInformation("Backfilled FundName for {Count} scheme enrollment row(s).", affected);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Non-fatal error backfilling schemeenrollments.FundName");
             }
         }
 

@@ -365,11 +365,16 @@ export class InvestorComponent implements OnInit {
         }
       }
 
+      const resolvedFundName =
+        list.find(c => c.fundName && c.fundName.trim().length > 0)?.fundName.trim() ||
+        list[0].fundName ||
+        '';
+
       cards.push({
         holdingId: list[0].holdingId,
         schemeCode,
         schemeName: list[0].schemeName,
-        fundName: list[0].fundName,
+        fundName: resolvedFundName,
         ownerName: owners.join(', '),
         investedAmount: invested,
         currentValue,

@@ -6,7 +6,8 @@ namespace MutualFund.Investment.Application.Portfolio.Dtos
     {
         public static HoldingDto ToHoldingDto(
             Holding holding,
-            PortfolioSnapshot? snapshot = null)
+            PortfolioSnapshot? snapshot = null,
+            string? resolvedFundName = null)
         {
             return new HoldingDto
             {
@@ -19,7 +20,9 @@ namespace MutualFund.Investment.Application.Portfolio.Dtos
 
                 SchemeCode = holding.SchemeCode,
                 SchemeName = holding.SchemeName,
-                FundName = holding.FundName,
+                FundName = !string.IsNullOrWhiteSpace(resolvedFundName)
+                    ? resolvedFundName.Trim()
+                    : holding.FundName,
                 FolioNumber = holding.FolioNumber,
 
                 PurchaseDate = holding.PurchaseDate,
@@ -40,7 +43,8 @@ namespace MutualFund.Investment.Application.Portfolio.Dtos
 
         public static PortfolioRowDto ToRowDto(
             Holding holding,
-            PortfolioSnapshot? snapshot)
+            PortfolioSnapshot? snapshot,
+            string? resolvedFundName = null)
         {
             var currentNAV = snapshot?.CurrentNAV ?? 0;
             var totalAmount = snapshot?.CurrentValue ?? 0;
@@ -51,7 +55,9 @@ namespace MutualFund.Investment.Application.Portfolio.Dtos
             {
                 SchemeCode = holding.SchemeCode,
                 SchemeName = holding.SchemeName,
-                FundName = holding.FundName,
+                FundName = !string.IsNullOrWhiteSpace(resolvedFundName)
+                    ? resolvedFundName.Trim()
+                    : holding.FundName,
                 FolioNumber = holding.FolioNumber,
 
                 PurchaseDate = holding.PurchaseDate,
@@ -96,6 +102,26 @@ namespace MutualFund.Investment.Application.Portfolio.Dtos
                 : 0m;
 
             return (currentValue, profitLoss, profitLossPercent);
+        }
+
+        /// <summary>
+        /// Resolves the canonical AMC/fund house name for a scheme, preferring the latest
+        /// non-empty official AMFI name from DetailedSchemes and falling back to the stored name.
+        /// </summary>
+        public static string ResolveFundName(
+            string? fallbackFundName,
+            IReadOnlyDictionary<string, string>? officialFundNames,
+            string? schemeCode)
+        {
+            if (!string.IsNullOrWhiteSpace(schemeCode) &&
+                officialFundNames != null &&
+                officialFundNames.TryGetValue(schemeCode.Trim(), out var official) &&
+                !string.IsNullOrWhiteSpace(official))
+            {
+                return official.Trim();
+            }
+
+            return fallbackFundName?.Trim() ?? string.Empty;
         }
     }
 }

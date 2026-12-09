@@ -81,10 +81,71 @@ namespace MutualFund.Investment.Infrastructure.Services
             return result;
         }
 
+        /// <summary>
+        /// Fetches the latest non-empty official AMC/fund house name per scheme from DetailedSchemes.
+        /// </summary>
+        public async Task<Dictionary<string, string>> GetLatestFundNamesAsync(
+            List<string> schemeCodes)
+        {
+            var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+            var distinctCodes = schemeCodes?
+                .Where(c => !string.IsNullOrWhiteSpace(c))
+                .Select(c => c.Trim())
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            if (distinctCodes == null || distinctCodes.Count == 0)
+                return result;
+
+            try
+            {
+                using var connection = new MySqlConnection(_connectionString);
+
+                var sql = @"
+                    SELECT ds.SchemeCode, ds.FundName
+                    FROM detailedschemes ds
+                    INNER JOIN (
+                        SELECT SchemeCode, MAX(NavDate) AS LatestDate
+                        FROM detailedschemes
+                        WHERE SchemeCode IN @SchemeCodes
+                          AND FundName IS NOT NULL
+                          AND FundName <> ''
+                        GROUP BY SchemeCode
+                    ) latest
+                        ON  ds.SchemeCode = latest.SchemeCode
+                        AND ds.NavDate    = latest.LatestDate
+                    WHERE ds.FundName IS NOT NULL
+                      AND ds.FundName <> ''";
+
+                var rows = await connection.QueryAsync<FundNameRow>(
+                    sql, new { SchemeCodes = distinctCodes });
+
+                foreach (var row in rows)
+                {
+                    if (!string.IsNullOrWhiteSpace(row.FundName))
+                        result[row.SchemeCode] = row.FundName.Trim();
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex,
+                    "Error fetching FundName values from DetailedSchemes");
+            }
+
+            return result;
+        }
+
         private class NavRow
         {
             public string SchemeCode { get; set; } = string.Empty;
             public decimal NAV { get; set; }
+        }
+
+        private class FundNameRow
+        {
+            public string SchemeCode { get; set; } = string.Empty;
+            public string FundName { get; set; } = string.Empty;
         }
     }
 }

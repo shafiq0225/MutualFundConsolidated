@@ -1,4 +1,5 @@
 ﻿using MutualFund.Investment.Application.Orders.Dtos;
+using MutualFund.Investment.Application.Portfolio.Dtos;
 using MutualFund.Investment.Domain.Common;
 using MutualFund.Investment.Domain.Enums;
 using MutualFund.Investment.Domain.Interfaces;
@@ -10,13 +11,16 @@ namespace MutualFund.Investment.Application.Orders.Queries
     {
         private readonly IUnitOfWork _unitOfWork;
         private readonly ILogger<GetAllOrdersQuery> _logger;
+        private readonly INavRateService? _navRateService;
 
         public GetAllOrdersQuery(
             IUnitOfWork unitOfWork,
-            ILogger<GetAllOrdersQuery> logger)
+            ILogger<GetAllOrdersQuery> logger,
+            INavRateService? navRateService = null)
         {
             _unitOfWork = unitOfWork;
             _logger = logger;
+            _navRateService = navRateService;
         }
 
         // ← Single optional filter parameter
@@ -45,8 +49,19 @@ namespace MutualFund.Investment.Application.Orders.Queries
                     orders = await _unitOfWork.Orders.GetAllAsync();
                 }
 
+                var dtos = OrderMapper.ToDtoList(orders).ToList();
+                if (_navRateService != null && dtos.Count > 0)
+                {
+                    var schemeCodes = dtos.Select(o => o.SchemeCode).Distinct().ToList();
+                    var fundNameMap = await _navRateService.GetLatestFundNamesAsync(schemeCodes);
+                    foreach (var dto in dtos)
+                    {
+                        dto.FundName = PortfolioMapper.ResolveFundName(dto.FundName, fundNameMap, dto.SchemeCode);
+                    }
+                }
+
                 return Result<IEnumerable<InvestmentOrderDto>>
-                    .Success(OrderMapper.ToDtoList(orders));
+                    .Success(dtos);
             }
             catch (Exception ex)
             {
