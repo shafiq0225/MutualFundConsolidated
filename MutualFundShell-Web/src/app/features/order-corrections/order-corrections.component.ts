@@ -261,7 +261,9 @@ export class OrderCorrectionsComponent implements OnInit {
       ? (inv.fullName || `${inv.firstName} ${inv.lastName}`.trim())
       : this.editingOrder.investorName;
     const schemeName = sch ? sch.schemeName : this.editingOrder.schemeName;
-    const fundName = sch ? (sch.fundName || '') : this.editingOrder.fundName;
+    const sameSchemeFallback =
+      v.schemeCode === this.editingOrder.schemeCode ? this.editingOrder.fundName : '';
+    const fundName = sch?.fundName?.trim() || sameSchemeFallback || '';
 
     const dto: AdminEditOrderDto = {
       investorUserId: v.investorUserId,

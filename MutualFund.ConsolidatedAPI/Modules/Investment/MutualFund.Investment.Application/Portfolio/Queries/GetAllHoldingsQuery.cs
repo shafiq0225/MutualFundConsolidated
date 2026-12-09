@@ -9,13 +9,16 @@ namespace MutualFund.Investment.Application.Portfolio.Queries
     {
         private readonly IUnitOfWork _unitOfWork;
         private readonly ILogger<GetAllHoldingsQuery> _logger;
+        private readonly INavRateService? _navRateService;
 
         public GetAllHoldingsQuery(
             IUnitOfWork unitOfWork,
-            ILogger<GetAllHoldingsQuery> logger)
+            ILogger<GetAllHoldingsQuery> logger,
+            INavRateService? navRateService = null)
         {
             _unitOfWork = unitOfWork;
             _logger = logger;
+            _navRateService = navRateService;
         }
 
         /// <summary>
@@ -28,11 +31,16 @@ namespace MutualFund.Investment.Application.Portfolio.Queries
                 var holdingsList = (await _unitOfWork.Holdings.GetAllActiveAsync()).ToList();
                 var holdingIds = holdingsList.Select(h => h.Id);
                 var snapshotsDict = await _unitOfWork.Portfolio.GetLatestForHoldingsAsync(holdingIds);
+                var schemeCodes = holdingsList.Select(h => h.SchemeCode).Distinct().ToList();
+                var fundNameMap = _navRateService != null
+                    ? await _navRateService.GetLatestFundNamesAsync(schemeCodes)
+                    : new Dictionary<string, string>();
 
                 var result = holdingsList.Select(holding =>
                     PortfolioMapper.ToHoldingDto(
                         holding,
-                        snapshotsDict.TryGetValue(holding.Id, out var snapshot) ? snapshot : null
+                        snapshotsDict.TryGetValue(holding.Id, out var snapshot) ? snapshot : null,
+                        PortfolioMapper.ResolveFundName(holding.FundName, fundNameMap, holding.SchemeCode)
                     )
                 ).ToList();
 

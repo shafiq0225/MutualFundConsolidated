@@ -1,4 +1,5 @@
-﻿using MutualFund.Investment.Domain.Common;
+﻿using MutualFund.Investment.Application.Portfolio.Dtos;
+using MutualFund.Investment.Domain.Common;
 using MutualFund.Investment.Domain.Interfaces;
 using Microsoft.Extensions.Logging;
 
@@ -8,13 +9,16 @@ namespace MutualFund.Investment.Application.Orders.Queries
     {
         private readonly IUnitOfWork _unitOfWork;
         private readonly ILogger<GetOrderByIdQuery> _logger;
+        private readonly INavRateService? _navRateService;
 
         public GetOrderByIdQuery(
             IUnitOfWork unitOfWork,
-            ILogger<GetOrderByIdQuery> logger)
+            ILogger<GetOrderByIdQuery> logger,
+            INavRateService? navRateService = null)
         {
             _unitOfWork = unitOfWork;
             _logger = logger;
+            _navRateService = navRateService;
         }
 
         public async Task<Result<OrderDto>> ExecuteAsync(int orderId)
@@ -28,6 +32,13 @@ namespace MutualFund.Investment.Application.Orders.Queries
                     return Result<OrderDto>.Failure(
                         $"Order with ID {orderId} not found.");
 
+                var resolvedFundName = order.FundName;
+                if (_navRateService != null)
+                {
+                    var fundNames = await _navRateService.GetLatestFundNamesAsync(new List<string> { order.SchemeCode });
+                    resolvedFundName = PortfolioMapper.ResolveFundName(order.FundName, fundNames, order.SchemeCode);
+                }
+
                 return Result<OrderDto>.Success(new OrderDto
                 {
                     Id = order.Id,
@@ -36,7 +47,7 @@ namespace MutualFund.Investment.Application.Orders.Queries
                     InvestorName = order.InvestorName,
                     SchemeCode = order.SchemeCode,
                     SchemeName = order.SchemeName,
-                    FundName = order.FundName,
+                    FundName = resolvedFundName,
                     InvestedAmount = order.InvestedAmount,
                     PaymentMode = order.PaymentMode.ToString(),
                     ChequeNumber = order.ChequeNumber,

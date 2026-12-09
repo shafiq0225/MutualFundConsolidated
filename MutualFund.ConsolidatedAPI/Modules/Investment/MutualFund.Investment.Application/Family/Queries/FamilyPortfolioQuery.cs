@@ -1,4 +1,5 @@
 using MutualFund.Investment.Application.Family.Dtos;
+using MutualFund.Investment.Application.Portfolio.Dtos;
 using MutualFund.Investment.Domain.Common;
 using MutualFund.Investment.Domain.Interfaces;
 using Dapper;
@@ -15,6 +16,7 @@ namespace MutualFund.Investment.Application.Family.Queries
         private readonly string _connString;
         private readonly ILogger<FamilyPortfolioQuery> _logger;
         private readonly IMemoryCache? _cache;
+        private readonly INavRateService? _navRateService;
 
         // 5 years + 30-day buffer so the last fetch always has enough history
         private const int NavHistoryDays = 1856;
@@ -23,12 +25,14 @@ namespace MutualFund.Investment.Application.Family.Queries
             IUnitOfWork unitOfWork,
             IConfiguration configuration,
             ILogger<FamilyPortfolioQuery> logger,
-            IMemoryCache? cache = null)
+            IMemoryCache? cache = null,
+            INavRateService? navRateService = null)
         {
             _unitOfWork = unitOfWork;
             _connString = configuration.GetConnectionString("DefaultConnection")!;
             _logger = logger;
             _cache = cache;
+            _navRateService = navRateService;
         }
 
         // ── Screen 1: Family Overview ──────────────────────────────
@@ -149,10 +153,13 @@ namespace MutualFund.Investment.Application.Family.Queries
                     return Result<MemberHoldingsDto>.Failure(
                         "No active holdings found for this investor.");
 
+                var schemeCodes = holdingList.Select(h => h.SchemeCode).Distinct().ToList();
                 var snapshotMap = await GetLatestSnapshotsAsync(
                     holdingList.Select(h => h.Id).ToList());
-                var navHistoryMap = await GetNavHistoryAsync(
-                    holdingList.Select(h => h.SchemeCode).Distinct().ToList());
+                var navHistoryMap = await GetNavHistoryAsync(schemeCodes);
+                var fundNameMap = _navRateService != null
+                    ? await _navRateService.GetLatestFundNamesAsync(schemeCodes)
+                    : new Dictionary<string, string>();
 
                 var cards = new List<HoldingCardDto>();
 
@@ -172,7 +179,7 @@ namespace MutualFund.Investment.Application.Family.Queries
                         HoldingId = h.Id,
                         SchemeCode = h.SchemeCode,
                         SchemeName = h.SchemeName,
-                        FundName = h.FundName,
+                        FundName = PortfolioMapper.ResolveFundName(h.FundName, fundNameMap, h.SchemeCode),
                         FolioNumber = h.FolioNumber,
                         OrderNumber = h.Order?.OrderNumber ?? string.Empty,
                         InvestedAmount = h.InvestedAmount,
@@ -245,6 +252,9 @@ namespace MutualFund.Investment.Application.Family.Queries
                 var navHistoryMap = await GetNavHistoryAsync(new List<string> { schemeCode });
                 navHistoryMap.TryGetValue(schemeCode, out var navHistory);
                 var navList = navHistory ?? new List<NavRecord>();
+                var fundNameMap = _navRateService != null
+                    ? await _navRateService.GetLatestFundNamesAsync(new List<string> { schemeCode })
+                    : new Dictionary<string, string>();
 
                 // Daily change
                 var previousNav = navList.Count >= 2 ? navList[1].NAV : 0;
@@ -281,7 +291,7 @@ namespace MutualFund.Investment.Application.Family.Queries
                 {
                     SchemeCode = holding.SchemeCode,
                     SchemeName = holding.SchemeName,
-                    FundName = holding.FundName,
+                    FundName = PortfolioMapper.ResolveFundName(holding.FundName, fundNameMap, holding.SchemeCode),
                     FolioNumber = holding.FolioNumber,
                     OrderNumber = holding.Order?.OrderNumber ?? string.Empty,
                     IsApproved = true,

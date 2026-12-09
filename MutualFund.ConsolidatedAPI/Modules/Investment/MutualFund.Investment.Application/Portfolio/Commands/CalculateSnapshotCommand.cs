@@ -73,6 +73,8 @@ namespace MutualFund.Investment.Application.Portfolio.Commands
                 // INavRateService is injected — implemented in Infrastructure
                 var latestNavMap = await _navRateService
                     .GetLatestNavAsync(schemeCodes);
+                var fundNameMap = await _navRateService
+                    .GetLatestFundNamesAsync(schemeCodes);
 
                 // ── Calculate snapshots ────────────────────────────
                 var snapshots = new List<PortfolioSnapshot>();
@@ -108,7 +110,8 @@ namespace MutualFund.Investment.Application.Portfolio.Commands
                         InvestorName = holding.InvestorName,
                         SchemeCode = holding.SchemeCode,
                         SchemeName = holding.SchemeName,
-                        FundName = holding.FundName,
+                        FundName = PortfolioMapper.ResolveFundName(
+                            holding.FundName, fundNameMap, holding.SchemeCode),
                         SnapshotDate = date,
                         CurrentNAV = currentNAV,
                         InvestedAmount = holding.InvestedAmount,
