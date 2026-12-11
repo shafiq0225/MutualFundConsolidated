@@ -449,8 +449,11 @@ namespace MutualFund.Investment.Application.Orders.Commands
             var rows = new List<(double Y, List<Word> Words)>();
             foreach (var w in words.OrderByDescending(x => x.BoundingBox.Bottom).ThenBy(x => x.BoundingBox.Left))
             {
-                // Skip rotated vertical margin stamps (e.g. "CAMSCASWS-... Version:V3.5 Live-1018")
-                // so they cannot append numbers like "1018" onto bottom-of-page transaction rows.
+                // Skip rotated vertical margin stamps (e.g. "CAMSCASWS-... Version:V3.5 Live-1018"):
+                // PdfPig tokenizes rotated margin text one character per Word (Orientation != Horizontal),
+                // which would otherwise inject digits like "1", "2", "1018" into bottom-of-page rows.
+                if (w.TextOrientation != TextOrientation.Horizontal)
+                    continue;
                 if (w.Text.Length >= 4 && w.BoundingBox.Height > w.BoundingBox.Width * 1.8)
                     continue;
                 if (watermarkWordRegex.IsMatch(w.Text))
@@ -644,6 +647,23 @@ namespace MutualFund.Investment.Application.Orders.Commands
                 return a > 0 && n > 0 && u > 0 && Math.Abs((a / n) - u) <= Math.Max(0.1m, u * 0.02m);
             }
 
+            static bool TryScanLeft(
+                List<decimal> nums, int startIdx, bool uFirst, bool skipUnitNav,
+                out decimal a, out decimal u, out decimal n)
+            {
+                for (int idx = startIdx; idx >= 0; idx--)
+                {
+                    if (IsMathMatch(nums[idx], nums[idx + 1], nums[idx + 2], uFirst, out u, out n) &&
+                        (!skipUnitNav || n != 1m))
+                    {
+                        a = nums[idx];
+                        return true;
+                    }
+                }
+                a = 0; u = 0; n = 0;
+                return false;
+            }
+
             // Standard CAMS CAS ending: Amount, Units, NAV, UnitBalance
             if (numMatches.Count >= 4 &&
                 IsMathMatch(numMatches[^4], numMatches[^3], numMatches[^2], unitsBeforeNav, out units, out nav))
@@ -652,24 +672,29 @@ namespace MutualFund.Investment.Application.Orders.Commands
                 return true;
             }
 
-            // 3-number ending: Amount, Units, NAV
-            if (IsMathMatch(numMatches[^3], numMatches[^2], numMatches[^1], unitsBeforeNav, out units, out nav))
+            // 3-number ending: Amount, Units, NAV.
+            // Guard against a stray trailing integer (e.g. "1" when NAV ~= UnitBalance) stealing the match
+            // when a non-unit 4-column match exists immediately to the left.
+            if (IsMathMatch(numMatches[^3], numMatches[^2], numMatches[^1], unitsBeforeNav, out var tailUnits, out var tailNav))
             {
+                bool trailingNoiseSuspect =
+                    numMatches.Count >= 5 &&
+                    ((numMatches[^1] == decimal.Truncate(numMatches[^1]) && numMatches[^1] < 10m) || tailNav == 1m);
+
+                if (trailingNoiseSuspect &&
+                    TryScanLeft(numMatches, numMatches.Count - 5, unitsBeforeNav, skipUnitNav: true, out amount, out units, out nav))
+                {
+                    return true;
+                }
+
                 amount = numMatches[^3];
+                units = tailUnits;
+                nav = tailNav;
                 return true;
             }
 
             // Sliding right-to-left scan handles any stray page/margin number at the right edge
-            for (int idx = numMatches.Count - 4; idx >= 0; idx--)
-            {
-                if (IsMathMatch(numMatches[idx], numMatches[idx + 1], numMatches[idx + 2], unitsBeforeNav, out units, out nav))
-                {
-                    amount = numMatches[idx];
-                    return true;
-                }
-            }
-
-            return false;
+            return TryScanLeft(numMatches, numMatches.Count - 4, unitsBeforeNav, skipUnitNav: false, out amount, out units, out nav);
         }
 
         private static int FindMatchingExistingOrderIndex(
