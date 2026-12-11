@@ -73,8 +73,21 @@ namespace MutualFund.Investment.Application.Portfolio.Queries
 
                 // ── Calculate summary ──────────────────────────────
                 var totalInvested = rows.Sum(r => r.InvestedAmount);
-                var totalCurrentValue = rows.Sum(r => r.TotalAmount);
-                var totalPL = totalCurrentValue - totalInvested;
+                var totalCurrentValue = PortfolioMapper.CalculateAggregateCurrentValue(
+                    holdingList.Select(h =>
+                    {
+                        snapshotMap.TryGetValue(h.Id, out var snapshot);
+                        return new PortfolioMapper.ValuationItem(
+                            h.InvestorUserId,
+                            h.SchemeCode,
+                            h.FolioNumber,
+                            h.Units,
+                            h.PurchaseNAV,
+                            h.InvestedAmount,
+                            snapshot?.CurrentNAV ?? 0m,
+                            snapshot?.CurrentValue ?? h.InvestedAmount);
+                    }));
+                var totalPL = Math.Round(totalCurrentValue - totalInvested, 2, MidpointRounding.AwayFromZero);
                 var overallPercent = totalInvested > 0
                     ? Math.Round((totalPL / totalInvested) * 100, 4)
                     : 0;

@@ -17,7 +17,9 @@ import {
   OrderSanityAuditSummaryDto,
   BulkImportPreviewResponseDto,
   BulkImportConfirmRowDto,
-  BulkImportConfirmResultDto
+  BulkImportConfirmResultDto,
+  BulkImportSyncCostItemDto,
+  BulkImportSyncCostResultDto
 } from '../models/order.model';
 
 @Injectable({ providedIn: 'root' })
@@ -81,5 +83,9 @@ export class OrderService {
 
   confirmBulkImport(rows: BulkImportConfirmRowDto[], sourceNote?: string): Observable<BulkImportConfirmResultDto> {
     return this.http.post<BulkImportConfirmResultDto>(`${this.api}/bulk-import/confirm`, { rows, sourceNote });
+  }
+
+  syncBulkImportCost(items: BulkImportSyncCostItemDto[], sourceNote?: string): Observable<BulkImportSyncCostResultDto> {
+    return this.http.post<BulkImportSyncCostResultDto>(`${this.api}/bulk-import/sync-cost`, { items, sourceNote });
   }
 }

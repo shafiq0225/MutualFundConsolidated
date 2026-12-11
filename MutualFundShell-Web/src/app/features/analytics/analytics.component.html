@@ -682,16 +682,16 @@
         <div class="m-grid">
           <div class="m-kv">
             <span>Invested</span>
-            <strong class="mono">₹{{ s.investedCapital | number:'1.0-0' }}</strong>
+            <strong class="mono">₹{{ s.investedCapital | number:'1.2-2' }}</strong>
           </div>
           <div class="m-kv">
             <span>Market Value</span>
-            <strong class="mono">₹{{ s.marketValue | number:'1.0-0' }}</strong>
+            <strong class="mono">₹{{ s.marketValue | number:'1.2-2' }}</strong>
           </div>
           <div class="m-kv">
             <span>Profit / Loss</span>
             <strong class="mono" [class.pos]="s.profitLoss >= 0" [class.neg]="s.profitLoss < 0">
-              {{ s.profitLoss >= 0 ? '+' : '' }}₹{{ s.profitLoss | number:'1.0-0' }}
+              {{ s.profitLoss >= 0 ? '+' : '' }}₹{{ s.profitLoss | number:'1.2-2' }}
             </strong>
           </div>
           <div class="m-kv">
@@ -710,7 +710,7 @@
           <div class="m-kv" *ngFor="let c of data.headToHead.categories">
             <span>{{ c.assetCategory }} ({{ c.schemeCount }}) · {{ c.categorySharePercent | number:'1.1-1' }}%</span>
             <strong class="mono" [class.pos]="c.profitLoss >= 0" [class.neg]="c.profitLoss < 0">
-              ₹{{ c.investedCapital | number:'1.0-0' }} → ₹{{ c.marketValue | number:'1.0-0' }} ({{ c.returnPercent >= 0 ? '+' : '' }}{{ c.returnPercent | number:'1.2-2' }}%)
+              ₹{{ c.investedCapital | number:'1.2-2' }} → ₹{{ c.marketValue | number:'1.2-2' }} ({{ c.returnPercent >= 0 ? '+' : '' }}{{ c.returnPercent | number:'1.2-2' }}%)
             </strong>
           </div>
         </div>

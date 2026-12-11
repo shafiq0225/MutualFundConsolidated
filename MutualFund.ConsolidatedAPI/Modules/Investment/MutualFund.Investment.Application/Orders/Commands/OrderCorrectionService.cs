@@ -433,7 +433,7 @@ namespace MutualFund.Investment.Application.Orders.Commands
             }
         }
 
-        private static async Task EnsureAuditTableAsync(MySqlConnection conn)
+        internal static async Task EnsureAuditTableAsync(MySqlConnection conn)
         {
             await conn.ExecuteAsync(@"
                 CREATE TABLE IF NOT EXISTS ordercorrectionlogs (
@@ -449,7 +449,7 @@ namespace MutualFund.Investment.Application.Orders.Commands
                 )");
         }
 
-        private static async Task InsertAuditLogAsync(
+        internal static async Task InsertAuditLogAsync(
             MySqlConnection conn,
             MySqlTransaction tx,
             int? orderId,

@@ -68,6 +68,176 @@ namespace MutualFund.Investment.Application.Orders.Commands
             }
         }
 
+        public async Task<Result<BulkImportSyncCostResultDto>> SyncDuplicateCostValuesAsync(
+            BulkImportSyncCostRequestDto dto,
+            string adminUserId,
+            string adminName)
+        {
+            if (dto.Items == null || dto.Items.Count == 0)
+                return Result<BulkImportSyncCostResultDto>.Failure("No items provided for cost synchronization.");
+
+            var distinctItems = dto.Items
+                .Where(x => x.OrderId > 0 && x.InvestedAmount > 0)
+                .GroupBy(x => x.OrderId)
+                .Select(g => g.First())
+                .ToList();
+
+            if (distinctItems.Count == 0)
+                return Result<BulkImportSyncCostResultDto>.Failure("No valid order IDs provided.");
+
+            using var conn = new MySqlConnection(_connString);
+            await conn.OpenAsync();
+            await OrderCorrectionService.EnsureAuditTableAsync(conn);
+            using var tx = await conn.BeginTransactionAsync();
+
+            try
+            {
+                var ids = distinctItems.Select(x => x.OrderId).ToList();
+                var orders = (await conn.QueryAsync<SyncOrderRow>(
+                    @"SELECT Id, OrderNumber, InvestedAmount, PurchaseNAV, UnitsAllotted
+                      FROM investmentorders WHERE Id IN @Ids",
+                    new { Ids = ids }, tx)).ToDictionary(o => o.Id);
+
+                var holdings = (await conn.QueryAsync<SyncHoldingRow>(
+                    @"SELECT Id, OrderId, Units, PurchaseNAV, InvestedAmount
+                      FROM holdings WHERE OrderId IN @Ids",
+                    new { Ids = ids }, tx)).ToDictionary(h => h.OrderId);
+
+                var holdingIds = holdings.Values.Select(h => h.Id).ToList();
+                var snapsByHolding = new Dictionary<int, List<SyncSnapshotRow>>();
+                if (holdingIds.Count > 0)
+                {
+                    var allSnaps = await conn.QueryAsync<SyncSnapshotRow>(
+                        @"SELECT Id, HoldingId, CurrentNAV
+                          FROM portfoliosnapshots WHERE HoldingId IN @HoldingIds",
+                        new { HoldingIds = holdingIds }, tx);
+                    foreach (var s in allSnaps)
+                    {
+                        if (!snapsByHolding.TryGetValue(s.HoldingId, out var list))
+                        {
+                            list = new List<SyncSnapshotRow>();
+                            snapsByHolding[s.HoldingId] = list;
+                        }
+                        list.Add(s);
+                    }
+                }
+
+                var now = DateTime.UtcNow;
+                var orderUpdates = new List<object>();
+                var holdingUpdates = new List<object>();
+                var snapUpdates = new List<object>();
+                var changedOrderNumbers = new List<string>();
+                decimal oldSum = 0m, newSum = 0m;
+
+                foreach (var item in distinctItems)
+                {
+                    if (!orders.TryGetValue(item.OrderId, out var existing))
+                        continue;
+
+                    var targetAmt = Math.Round(item.InvestedAmount, 2, MidpointRounding.AwayFromZero);
+                    if (Math.Abs(existing.InvestedAmount - targetAmt) < 0.01m)
+                        continue;
+
+                    oldSum += existing.InvestedAmount;
+                    newSum += targetAmt;
+                    changedOrderNumbers.Add(existing.OrderNumber);
+
+                    orderUpdates.Add(new { Id = existing.Id, InvestedAmount = targetAmt, UpdatedAt = now });
+
+                    if (holdings.TryGetValue(existing.Id, out var holding))
+                    {
+                        holdingUpdates.Add(new { Id = holding.Id, InvestedAmount = targetAmt });
+
+                        if (snapsByHolding.TryGetValue(holding.Id, out var snaps))
+                        {
+                            foreach (var snap in snaps)
+                            {
+                                var (val, pnl, pnlPct) = PortfolioMapper.CalculateValuation(
+                                    holding.Units,
+                                    snap.CurrentNAV,
+                                    holding.PurchaseNAV,
+                                    targetAmt);
+
+                                snapUpdates.Add(new
+                                {
+                                    Id = snap.Id,
+                                    InvestedAmount = targetAmt,
+                                    CurrentValue = val,
+                                    ProfitLoss = pnl,
+                                    ProfitLossPercent = pnlPct
+                                });
+                            }
+                        }
+                    }
+                }
+
+                if (orderUpdates.Count > 0)
+                {
+                    await conn.ExecuteAsync(
+                        @"UPDATE investmentorders
+                          SET InvestedAmount = @InvestedAmount, UpdatedAt = @UpdatedAt
+                          WHERE Id = @Id",
+                        orderUpdates, tx);
+                }
+
+                if (holdingUpdates.Count > 0)
+                {
+                    await conn.ExecuteAsync(
+                        @"UPDATE holdings
+                          SET InvestedAmount = @InvestedAmount
+                          WHERE Id = @Id",
+                        holdingUpdates, tx);
+                }
+
+                if (snapUpdates.Count > 0)
+                {
+                    await conn.ExecuteAsync(
+                        @"UPDATE portfoliosnapshots
+                          SET InvestedAmount = @InvestedAmount,
+                              CurrentValue = @CurrentValue,
+                              ProfitLoss = @ProfitLoss,
+                              ProfitLossPercent = @ProfitLossPercent
+                          WHERE Id = @Id",
+                        snapUpdates, tx);
+                }
+
+                if (changedOrderNumbers.Count > 0)
+                {
+                    var label = string.Join(", ", changedOrderNumbers.Take(8));
+                    if (changedOrderNumbers.Count > 8)
+                        label += $" (+{changedOrderNumbers.Count - 8} more)";
+
+                    await OrderCorrectionService.InsertAuditLogAsync(
+                        conn,
+                        tx,
+                        null,
+                        label,
+                        "EDITED",
+                        adminUserId,
+                        adminName,
+                        $"CAS Cost Value sync across {orderUpdates.Count} order(s): ₹{oldSum:F2} → ₹{newSum:F2}; recalculated {snapUpdates.Count} snapshot(s)",
+                        string.IsNullOrWhiteSpace(dto.SourceNote)
+                            ? "CAS Cost Value alignment (Stamp Duty included)"
+                            : dto.SourceNote.Trim());
+                }
+
+                await tx.CommitAsync();
+
+                return Result<BulkImportSyncCostResultDto>.Success(new BulkImportSyncCostResultDto
+                {
+                    OrdersUpdated = orderUpdates.Count,
+                    HoldingsUpdated = holdingUpdates.Count,
+                    SnapshotsRecalculated = snapUpdates.Count
+                });
+            }
+            catch (Exception ex)
+            {
+                await tx.RollbackAsync();
+                _logger.LogError(ex, "Bulk CAS cost sync failed and rolled back");
+                return Result<BulkImportSyncCostResultDto>.Failure($"Cost sync failed: {ex.Message}");
+            }
+        }
+
         public async Task<Result<BulkImportConfirmResultDto>> ConfirmImportAsync(
             BulkImportConfirmRequestDto dto,
             string createdByUserId)
@@ -272,7 +442,7 @@ namespace MutualFund.Investment.Application.Orders.Commands
                   WHERE IsApproved = 1")).ToList();
 
             var existingOrders = (await conn.QueryAsync<ExistingOrderKeyRow>(
-                @"SELECT OrderNumber, InvestorUserId, InvestorName, SchemeCode, FolioNumber, OrderDate, InvestedAmount, UnitsAllotted
+                @"SELECT Id, OrderNumber, InvestorUserId, InvestorName, SchemeCode, FolioNumber, OrderDate, InvestedAmount, UnitsAllotted
                   FROM investmentorders")).ToList();
 
             var schemeCodes = schemes.Select(s => s.SchemeCode).Distinct().ToList();
@@ -364,8 +534,12 @@ namespace MutualFund.Investment.Application.Orders.Commands
                     matchedExistingIndices.Add(dupIndex);
                     var dup = existingOrders[dupIndex];
                     item.Status = "Duplicate";
+                    item.DuplicateOrderId = dup.Id;
                     item.DuplicateOrderNumber = dup.OrderNumber;
-                    item.StatusNote = $"Already exists ({dup.OrderNumber})";
+                    item.DuplicateInvestedAmount = dup.InvestedAmount;
+                    item.StatusNote = item.CostMismatch
+                        ? $"Already exists ({dup.OrderNumber}) · DB: ₹{dup.InvestedAmount:F2} → CAS: ₹{item.InvestedAmount:F2}"
+                        : $"Already exists ({dup.OrderNumber})";
                     item.IncludeByDefault = false;
                 }
                 else if (navLookup.TryGetValue(item.SchemeCode, out var navList))
@@ -433,6 +607,7 @@ namespace MutualFund.Investment.Application.Orders.Commands
                 ReadyCount = previewRows.Count(r => r.Status == "Ready" || r.Status == "Warning"),
                 IssueCount = previewRows.Count(r => r.Status == "Issue"),
                 DuplicateCount = previewRows.Count(r => r.Status == "Duplicate"),
+                CostMismatchCount = previewRows.Count(r => r.CostMismatch),
                 UnmatchedCount = previewRows.Count(r => r.Status == "Unmatched"),
                 Rows = previewRows
             });
@@ -564,6 +739,14 @@ namespace MutualFund.Investment.Application.Orders.Commands
 
                 if (!TryParseDate(dateStr, out var txDate)) continue;
 
+                // Attach Stamp Duty rows (same date & folio, even across page headers) to the
+                // matching purchase row's InvestedAmount so imported cost matches CAMS Cost Value.
+                if (rest.Contains("stamp duty", StringComparison.OrdinalIgnoreCase))
+                {
+                    TryAttachStampDuty(results, currentFolio, currentScheme, txDate, rest, numRegex);
+                    continue;
+                }
+
                 // Skip non-purchase / informational lines
                 if (IsNonPurchaseLine(rest))
                     continue;
@@ -606,6 +789,38 @@ namespace MutualFund.Investment.Application.Orders.Commands
             }
 
             return results;
+        }
+
+        private static void TryAttachStampDuty(
+            List<RawParsedRow> results,
+            string currentFolio,
+            string currentScheme,
+            DateTime txDate,
+            string rest,
+            Regex numRegex)
+        {
+            var stampNumbers = ExtractDecimalMatches(rest, numRegex);
+            decimal stampDuty = stampNumbers.LastOrDefault(n => n > 0m);
+            if (stampDuty <= 0m) return;
+
+            var normCurrentFolio = NormalizeFolio(currentFolio);
+            for (int k = results.Count - 1; k >= 0; k--)
+            {
+                var row = results[k];
+                if (row.StampDutyApplied || row.OrderDate.Date != txDate.Date)
+                    continue;
+
+                bool sameScope = !string.IsNullOrEmpty(normCurrentFolio)
+                    ? string.Equals(NormalizeFolio(row.FolioNumber), normCurrentFolio, StringComparison.OrdinalIgnoreCase)
+                    : string.Equals(row.SchemeHint, currentScheme, StringComparison.OrdinalIgnoreCase);
+
+                if (sameScope)
+                {
+                    row.InvestedAmount = Math.Round(row.InvestedAmount + stampDuty, 2, MidpointRounding.AwayFromZero);
+                    row.StampDutyApplied = true;
+                    return;
+                }
+            }
         }
 
         private static bool IsNonPurchaseLine(string text)
@@ -729,14 +944,7 @@ namespace MutualFund.Investment.Application.Orders.Commands
                    string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
         }
 
-        internal static string NormalizeFolio(string? folio)
-        {
-            if (string.IsNullOrWhiteSpace(folio)) return string.Empty;
-            var compact = Regex.Replace(folio.Trim(), @"\s+", string.Empty);
-            if (compact.EndsWith("/0", StringComparison.Ordinal))
-                compact = compact[..^2];
-            return compact;
-        }
+        internal static string NormalizeFolio(string? folio) => PortfolioMapper.NormalizeFolio(folio);
 
         private static InvestorLookupRow? MatchInvestor(string hint, List<InvestorLookupRow> investors)
         {
@@ -832,6 +1040,7 @@ namespace MutualFund.Investment.Application.Orders.Commands
             public decimal InvestedAmount { get; set; }
             public decimal PurchaseNAV { get; set; }
             public decimal? UnitsAllotted { get; set; }
+            public bool StampDutyApplied { get; set; }
             public string PaymentMode { get; set; } = "Online";
         }
 
@@ -855,6 +1064,7 @@ namespace MutualFund.Investment.Application.Orders.Commands
 
         private class ExistingOrderKeyRow
         {
+            public int Id { get; set; }
             public string OrderNumber { get; set; } = string.Empty;
             public string InvestorUserId { get; set; } = string.Empty;
             public string InvestorName { get; set; } = string.Empty;
@@ -870,6 +1080,31 @@ namespace MutualFund.Investment.Application.Orders.Commands
             public string SchemeCode { get; set; } = string.Empty;
             public DateTime NavDate { get; set; }
             public decimal NAV { get; set; }
+        }
+
+        private class SyncOrderRow
+        {
+            public int Id { get; set; }
+            public string OrderNumber { get; set; } = string.Empty;
+            public decimal InvestedAmount { get; set; }
+            public decimal? PurchaseNAV { get; set; }
+            public decimal? UnitsAllotted { get; set; }
+        }
+
+        private class SyncHoldingRow
+        {
+            public int Id { get; set; }
+            public int OrderId { get; set; }
+            public decimal Units { get; set; }
+            public decimal PurchaseNAV { get; set; }
+            public decimal InvestedAmount { get; set; }
+        }
+
+        private class SyncSnapshotRow
+        {
+            public int Id { get; set; }
+            public int HoldingId { get; set; }
+            public decimal CurrentNAV { get; set; }
         }
     }
 }

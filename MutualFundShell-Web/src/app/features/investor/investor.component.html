@@ -66,9 +66,9 @@
 
     <div class="cover-grid">
       <div class="stat-grid">
-        <div><div class="stat-label">Total Invested</div><div class="stat-value num">₹{{ totalInvested | number:'1.0-0' }}</div></div>
-        <div><div class="stat-label">Current Value</div><div class="stat-value num">₹{{ currentValue | number:'1.0-0' }}</div></div>
-        <div><div class="stat-label">Profit / Loss</div><div class="stat-value num" [class.gain]="totalGain >= 0" [class.loss]="totalGain < 0">{{ totalGain >= 0 ? '+' : '' }}₹{{ totalGain | number:'1.0-0' }}</div></div>
+        <div><div class="stat-label">Total Invested</div><div class="stat-value num">₹{{ totalInvested | number:'1.2-2' }}</div></div>
+        <div><div class="stat-label">Current Value</div><div class="stat-value num">₹{{ currentValue | number:'1.2-2' }}</div></div>
+        <div><div class="stat-label">Profit / Loss</div><div class="stat-value num" [class.gain]="totalGain >= 0" [class.loss]="totalGain < 0">{{ totalGain >= 0 ? '+' : '' }}₹{{ totalGain | number:'1.2-2' }}</div></div>
         <div><div class="stat-label">Overall Change</div><div class="stat-value num" [class.gain]="totalGain >= 0" [class.loss]="totalGain < 0">{{ totalGainPercent >= 0 ? '+' : '' }}{{ totalGainPercent | number:'1.2-2' }}% <span class="pill" [class.gain]="totalGain >= 0" [class.loss]="totalGain < 0">{{ totalGain >= 0 ? '▲ Growth' : '▼ Decline' }}</span></div></div>
       </div>
 
@@ -123,9 +123,9 @@
       <div class="family-list" *ngIf="selectedUserId === 'family'">
         <div class="family-card" *ngFor="let m of overview.members" (click)="selectMember(m.investorUserId)">
           <div class="fam-name">{{ m.investorName }} <span class="fam-rel" *ngIf="relationOf(m.investorUserId)">{{ relationOf(m.investorUserId) }}</span></div>
-          <div><div class="cell-label">Invested</div><div class="cell-value num">₹{{ m.totalInvested | number:'1.0-0' }}</div></div>
-          <div><div class="cell-label">Current</div><div class="cell-value num">₹{{ m.totalCurrentValue | number:'1.0-0' }}</div></div>
-          <div><div class="cell-label">P&amp;L</div><div class="cell-value num" [style.color]="m.totalGain >= 0 ? 'var(--gain)' : 'var(--loss)'">{{ m.totalGain >= 0 ? '+' : '' }}₹{{ m.totalGain | number:'1.0-0' }}</div></div>
+          <div><div class="cell-label">Invested</div><div class="cell-value num">₹{{ m.totalInvested | number:'1.2-2' }}</div></div>
+          <div><div class="cell-label">Current</div><div class="cell-value num">₹{{ m.totalCurrentValue | number:'1.2-2' }}</div></div>
+          <div><div class="cell-label">P&amp;L</div><div class="cell-value num" [style.color]="m.totalGain >= 0 ? 'var(--gain)' : 'var(--loss)'">{{ m.totalGain >= 0 ? '+' : '' }}₹{{ m.totalGain | number:'1.2-2' }}</div></div>
           <div><div class="cell-label">Overall %</div><div class="cell-value num" [style.color]="m.totalGain >= 0 ? 'var(--gain)' : 'var(--loss)'">{{ m.totalGainPercent >= 0 ? '+' : '' }}{{ m.totalGainPercent | number:'1.2-2' }}%</div></div>
         </div>
       </div>
@@ -166,9 +166,9 @@
           </div>
           <div class="scheme-body">
             <div class="scheme-stats">
-              <div><div class="cell-label">Invested</div><div class="cell-value num">₹{{ s.investedAmount | number:'1.0-0' }}</div></div>
-              <div><div class="cell-label">Current</div><div class="cell-value num">₹{{ s.currentValue | number:'1.0-0' }}</div></div>
-              <div><div class="cell-label">P&amp;L</div><div class="cell-value num" [style.color]="s.gain >= 0 ? 'var(--gain)' : 'var(--loss)'">{{ s.gain >= 0 ? '+' : '' }}₹{{ s.gain | number:'1.0-0' }}</div></div>
+              <div><div class="cell-label">Invested</div><div class="cell-value num">₹{{ s.investedAmount | number:'1.2-2' }}</div></div>
+              <div><div class="cell-label">Current</div><div class="cell-value num">₹{{ s.currentValue | number:'1.2-2' }}</div></div>
+              <div><div class="cell-label">P&amp;L</div><div class="cell-value num" [style.color]="s.gain >= 0 ? 'var(--gain)' : 'var(--loss)'">{{ s.gain >= 0 ? '+' : '' }}₹{{ s.gain | number:'1.2-2' }}</div></div>
               <div><div class="cell-label">Overall %</div>
                 <span class="scheme-stamp" [class.gain]="s.gain >= 0" [class.loss]="s.gain < 0">{{ s.gain >= 0 ? '▲' : '▼' }} {{ s.gainPercent >= 0 ? '+' : '' }}{{ s.gainPercent | number:'1.2-2' }}%</span>
               </div>
@@ -224,9 +224,9 @@
         <div class="detail-plan">{{ selectedScheme.fundName }}</div>
       </div>
       <div class="detail-summary">
-        <div><div class="cell-label">Invested</div><div class="cell-value num">₹{{ selectedScheme.investedAmount | number:'1.0-0' }}</div></div>
-        <div><div class="cell-label">Current</div><div class="cell-value num">₹{{ selectedScheme.currentValue | number:'1.0-0' }}</div></div>
-        <div><div class="cell-label">P&amp;L</div><div class="cell-value num" [style.color]="selectedScheme.gain >= 0 ? 'var(--gain)' : 'var(--loss)'">{{ selectedScheme.gain >= 0 ? '+' : '' }}₹{{ selectedScheme.gain | number:'1.0-0' }}</div></div>
+        <div><div class="cell-label">Invested</div><div class="cell-value num">₹{{ selectedScheme.investedAmount | number:'1.2-2' }}</div></div>
+        <div><div class="cell-label">Current</div><div class="cell-value num">₹{{ selectedScheme.currentValue | number:'1.2-2' }}</div></div>
+        <div><div class="cell-label">P&amp;L</div><div class="cell-value num" [style.color]="selectedScheme.gain >= 0 ? 'var(--gain)' : 'var(--loss)'">{{ selectedScheme.gain >= 0 ? '+' : '' }}₹{{ selectedScheme.gain | number:'1.2-2' }}</div></div>
         <div><div class="cell-label">Change</div><div class="cell-value num" [style.color]="selectedScheme.gain >= 0 ? 'var(--gain)' : 'var(--loss)'">{{ selectedScheme.gainPercent >= 0 ? '+' : '' }}{{ selectedScheme.gainPercent | number:'1.2-2' }}%</div></div>
       </div>
     </div>

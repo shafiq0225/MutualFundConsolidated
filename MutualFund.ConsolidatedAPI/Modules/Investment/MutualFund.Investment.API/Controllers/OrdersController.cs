@@ -337,5 +337,30 @@ namespace MutualFund.Investment.API.Controllers
 
             return Ok(result.Data);
         }
+
+        // ── POST /api/orders/bulk-import/sync-cost ─────────────────
+        /// <summary>
+        /// Align InvestedAmount (Cost Value) of already-matched existing orders with the uploaded CAS statement.
+        /// Admin only.
+        /// </summary>
+        [HttpPost("bulk-import/sync-cost")]
+        [Authorize(Policy = "AdminOnly")]
+        public async Task<IActionResult> SyncBulkImportCost(
+            [FromBody] BulkImportSyncCostRequestDto dto)
+        {
+            if (!ModelState.IsValid)
+                return BadRequest(ModelState);
+
+            if (_bulkImportService == null)
+                return StatusCode(500, new { error = "BulkOrderImportService not configured." });
+
+            var result = await _bulkImportService.SyncDuplicateCostValuesAsync(
+                dto, CurrentUserId, CurrentUserName);
+
+            if (!result.IsSuccess)
+                return BadRequest(new { error = result.ErrorMessage });
+
+            return Ok(result.Data);
+        }
     }
 }

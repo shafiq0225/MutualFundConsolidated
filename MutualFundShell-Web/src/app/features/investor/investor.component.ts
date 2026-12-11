@@ -312,10 +312,11 @@ export class InvestorComponent implements OnInit {
 
     const cards: SchemeCardVm[] = [];
     groups.forEach((list, schemeCode) => {
-      const invested = list.reduce((s, c) => s + c.investedAmount, 0);
-      const currentValue = list.reduce((s, c) => s + c.currentValue, 0);
-      const units = list.reduce((s, c) => s + c.units, 0);
-      const gain = list.reduce((s, c) => s + c.gain, 0);
+      const val = this.aggregateValuation(list);
+      const invested = val.invested;
+      const currentValue = val.currentValue;
+      const units = val.units;
+      const gain = val.gain;
       const gainPercent = invested > 0 ? (gain / invested) * 100 : 0;
 
       const owners = Array.from(new Set(list.map(c => c.investorName)));
@@ -599,12 +600,71 @@ export class InvestorComponent implements OnInit {
 
   get ledgerTotals() {
     const rows = this.filteredLedgerRows;
+    const val = this.aggregateValuation(rows);
     return {
-      invested: rows.reduce((s, r) => s + r.investedAmount, 0),
-      currentValue: rows.reduce((s, r) => s + r.currentValue, 0),
-      units: rows.reduce((s, r) => s + r.units, 0),
-      pnl: rows.reduce((s, r) => s + r.profitLoss, 0)
+      invested: val.invested,
+      currentValue: val.currentValue,
+      units: val.units,
+      pnl: val.gain
     };
+  }
+
+  private normalizeFolio(folio?: string | null): string {
+    const compact = (folio || '').trim().replace(/\s+/g, '');
+    return compact.endsWith('/0') ? compact.slice(0, -2) : compact;
+  }
+
+  /**
+   * Computes folio-grouped valuation (sum of units per folio multiplied by CurrentNAV,
+   * rounded to 2 decimal places per folio) to match CAMS statement totals cleanly.
+   */
+  private aggregateValuation(rows: Array<{
+    investorUserId?: string;
+    schemeCode: string;
+    folioNumber?: string | null;
+    units: number;
+    purchaseNAV: number;
+    currentNAV: number;
+    investedAmount: number;
+    currentValue: number;
+  }>): { invested: number; currentValue: number; units: number; gain: number } {
+    const r2 = (n: number) => Math.round(n * 100) / 100;
+    const invested = r2(rows.reduce((s, r) => s + (r.investedAmount || 0), 0));
+    const units = rows.reduce((s, r) => s + (r.units || 0), 0);
+
+    let currentValue = 0;
+    const buckets = new Map<string, { nav: number; units: number }>();
+
+    for (const r of rows) {
+      const curNav = r.currentNAV || 0;
+      if (curNav <= 0) {
+        const fallback = r.currentValue > 0 ? r.currentValue : r.investedAmount;
+        currentValue += r2(fallback || 0);
+        continue;
+      }
+      if (r.purchaseNAV > 0 && Math.abs(curNav - r.purchaseNAV) < 0.0001) {
+        currentValue += r2(r.investedAmount || 0);
+        continue;
+      }
+
+      const key = [
+        (r.investorUserId || '').trim().toUpperCase(),
+        (r.schemeCode || '').trim().toUpperCase(),
+        this.normalizeFolio(r.folioNumber).toUpperCase(),
+        curNav.toFixed(6)
+      ].join('|');
+      const bucket = buckets.get(key);
+      if (bucket) bucket.units += r.units || 0;
+      else buckets.set(key, { nav: curNav, units: r.units || 0 });
+    }
+
+    buckets.forEach(b => {
+      const roundedUnits = Math.round(b.units * 1e6) / 1e6;
+      currentValue += r2(roundedUnits * b.nav);
+    });
+
+    currentValue = r2(currentValue);
+    return { invested, currentValue, units, gain: r2(currentValue - invested) };
   }
 
   clearDateRange(): void {

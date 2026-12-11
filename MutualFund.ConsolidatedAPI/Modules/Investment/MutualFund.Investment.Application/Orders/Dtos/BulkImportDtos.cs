@@ -22,7 +22,11 @@ namespace MutualFund.Investment.Application.Orders.Dtos
         public decimal? VariancePercent { get; set; }
         public string Status { get; set; } = "Ready"; // Ready | Warning | Issue | Duplicate | Unmatched
         public string StatusNote { get; set; } = string.Empty;
+        public int? DuplicateOrderId { get; set; }
         public string? DuplicateOrderNumber { get; set; }
+        public decimal? DuplicateInvestedAmount { get; set; }
+        public bool CostMismatch => DuplicateOrderId.HasValue && DuplicateInvestedAmount.HasValue &&
+            Math.Abs(DuplicateInvestedAmount.Value - InvestedAmount) >= 0.01m;
         public bool IncludeByDefault { get; set; }
     }
 
@@ -34,6 +38,7 @@ namespace MutualFund.Investment.Application.Orders.Dtos
         public int ReadyCount { get; set; }
         public int IssueCount { get; set; }
         public int DuplicateCount { get; set; }
+        public int CostMismatchCount { get; set; }
         public int UnmatchedCount { get; set; }
         public List<BulkImportPreviewRowDto> Rows { get; set; } = new();
     }
@@ -87,5 +92,33 @@ namespace MutualFund.Investment.Application.Orders.Dtos
         public int HoldingsCreated { get; set; }
         public int SnapshotsRecalculated { get; set; }
         public List<string> CreatedOrderNumbers { get; set; } = new();
+    }
+
+    public class BulkImportSyncCostItemDto
+    {
+        [Range(1, int.MaxValue)]
+        public int OrderId { get; set; }
+
+        [Required]
+        public string OrderNumber { get; set; } = string.Empty;
+
+        [Range(0.01, double.MaxValue)]
+        public decimal InvestedAmount { get; set; }
+    }
+
+    public class BulkImportSyncCostRequestDto
+    {
+        [Required]
+        [MinLength(1)]
+        public List<BulkImportSyncCostItemDto> Items { get; set; } = new();
+
+        public string? SourceNote { get; set; }
+    }
+
+    public class BulkImportSyncCostResultDto
+    {
+        public int OrdersUpdated { get; set; }
+        public int HoldingsUpdated { get; set; }
+        public int SnapshotsRecalculated { get; set; }
     }
 }

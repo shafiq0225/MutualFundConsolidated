@@ -192,7 +192,10 @@ export interface BulkImportPreviewRowDto {
   variancePercent?: number | null;
   status: 'Ready' | 'Warning' | 'Issue' | 'Duplicate' | 'Unmatched' | string;
   statusNote: string;
+  duplicateOrderId?: number | null;
   duplicateOrderNumber?: string | null;
+  duplicateInvestedAmount?: number | null;
+  costMismatch?: boolean;
   includeByDefault: boolean;
   selected?: boolean;
 }
@@ -204,6 +207,7 @@ export interface BulkImportPreviewResponseDto {
   readyCount: number;
   issueCount: number;
   duplicateCount: number;
+  costMismatchCount?: number;
   unmatchedCount: number;
   rows: BulkImportPreviewRowDto[];
 }
@@ -227,4 +231,16 @@ export interface BulkImportConfirmResultDto {
   holdingsCreated: number;
   snapshotsRecalculated: number;
   createdOrderNumbers: string[];
+}
+
+export interface BulkImportSyncCostItemDto {
+  orderId: number;
+  orderNumber: string;
+  investedAmount: number;
+}
+
+export interface BulkImportSyncCostResultDto {
+  ordersUpdated: number;
+  holdingsUpdated: number;
+  snapshotsRecalculated: number;
 }
