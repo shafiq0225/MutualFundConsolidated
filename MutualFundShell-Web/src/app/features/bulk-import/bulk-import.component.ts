@@ -37,6 +37,7 @@ export class BulkImportComponent implements OnInit {
   parsing = false;
   importing = false;
   syncingCost = false;
+  syncError: string | null = null;
 
   schemes: SchemeEnrollmentDto[] = [];
   investors: AuthUserDto[] = [];
@@ -143,6 +144,7 @@ export class BulkImportComponent implements OnInit {
     }));
 
     this.syncingCost = true;
+    this.syncError = null;
     const note = `CAS Cost Value sync (${this.preview?.fileName || 'CAS PDF'})`;
     this.orderService.syncBulkImportCost(items, note).subscribe({
       next: (res) => {
@@ -158,7 +160,8 @@ export class BulkImportComponent implements OnInit {
       },
       error: (err) => {
         this.syncingCost = false;
-        this.toastr.error(err.error?.error || 'Failed to sync CAS cost values.');
+        this.syncError = err.error?.error || 'Failed to sync CAS cost values.';
+        this.toastr.error(this.syncError);
       }
     });
   }
