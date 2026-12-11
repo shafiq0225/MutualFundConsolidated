@@ -2,6 +2,7 @@ using Dapper;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using MutualFund.Investment.Application.Analytics.Dtos;
+using MutualFund.Investment.Application.Portfolio.Dtos;
 using MutualFund.Investment.Domain.Common;
 using MySqlConnector;
 
@@ -55,11 +56,14 @@ namespace MutualFund.Investment.Application.Analytics.Queries
                        ORDER BY OrderDate ASC", param)).ToList();
 
                 var holdings = (await conn.QueryAsync<HoldingRow>(
-                    $@"SELECT h.Id, h.SchemeCode, h.SchemeName, h.InvestedAmount,
+                    $@"SELECT h.Id, h.InvestorUserId, h.SchemeCode, h.SchemeName,
+                              COALESCE(h.FolioNumber, '') AS FolioNumber,
+                              h.PurchaseNAV, h.Units, h.InvestedAmount,
+                              COALESCE(ps.CurrentNAV, 0) AS CurrentNAV,
                               COALESCE(ps.CurrentValue, h.InvestedAmount) AS CurrentValue
                        FROM holdings h
                        LEFT JOIN (
-                           SELECT s1.HoldingId, s1.CurrentValue
+                           SELECT s1.HoldingId, s1.CurrentNAV, s1.CurrentValue
                            FROM portfoliosnapshots s1
                            INNER JOIN (
                                SELECT HoldingId, MAX(SnapshotDate) AS MaxDate
@@ -119,9 +123,9 @@ namespace MutualFund.Investment.Application.Analytics.Queries
                     HeadToHead = BuildHeadToHead(holdings)
                 };
 
-                dto.TotalInvested = holdings.Sum(h => h.InvestedAmount);
-                dto.TotalMarketValue = holdings.Sum(h => h.CurrentValue);
-                dto.TotalProfitLoss = dto.TotalMarketValue - dto.TotalInvested;
+                dto.TotalInvested = Math.Round(holdings.Sum(h => h.InvestedAmount), 2, MidpointRounding.AwayFromZero);
+                dto.TotalMarketValue = PortfolioMapper.CalculateAggregateCurrentValue(holdings.Select(ToValuationItem));
+                dto.TotalProfitLoss = Math.Round(dto.TotalMarketValue - dto.TotalInvested, 2, MidpointRounding.AwayFromZero);
                 dto.OverallReturnPercent = dto.TotalInvested > 0
                     ? Math.Round((dto.TotalProfitLoss / dto.TotalInvested) * 100m, 2)
                     : 0m;
@@ -389,13 +393,16 @@ namespace MutualFund.Investment.Application.Analytics.Queries
             return list;
         }
 
+        private static PortfolioMapper.ValuationItem ToValuationItem(HoldingRow h) =>
+            new(h.InvestorUserId, h.SchemeCode, h.FolioNumber, h.Units, h.PurchaseNAV, h.InvestedAmount, h.CurrentNAV, h.CurrentValue);
+
         private static HeadToHeadComparisonDto BuildHeadToHead(List<HoldingRow> holdings)
         {
             var result = new HeadToHeadComparisonDto();
             if (!holdings.Any()) return result;
 
             var totalInv = holdings.Sum(h => h.InvestedAmount);
-            var totalVal = holdings.Sum(h => h.CurrentValue);
+            var totalVal = PortfolioMapper.CalculateAggregateCurrentValue(holdings.Select(ToValuationItem));
             var totalPnl = totalVal - totalInv;
 
             var groupedSchemes = holdings
@@ -403,7 +410,7 @@ namespace MutualFund.Investment.Application.Analytics.Queries
                 .Select(g =>
                 {
                     var inv = g.Sum(x => x.InvestedAmount);
-                    var val = g.Sum(x => x.CurrentValue);
+                    var val = PortfolioMapper.CalculateAggregateCurrentValue(g.Select(ToValuationItem));
                     var pnl = val - inv;
                     var name = g.First().SchemeName;
                     var (detailCat, groupCat) = ClassifyScheme(name);
@@ -507,9 +514,14 @@ namespace MutualFund.Investment.Application.Analytics.Queries
         private class HoldingRow
         {
             public int Id { get; set; }
+            public string InvestorUserId { get; set; } = string.Empty;
             public string SchemeCode { get; set; } = string.Empty;
             public string SchemeName { get; set; } = string.Empty;
+            public string FolioNumber { get; set; } = string.Empty;
+            public decimal PurchaseNAV { get; set; }
+            public decimal Units { get; set; }
             public decimal InvestedAmount { get; set; }
+            public decimal CurrentNAV { get; set; }
             public decimal CurrentValue { get; set; }
         }
     }

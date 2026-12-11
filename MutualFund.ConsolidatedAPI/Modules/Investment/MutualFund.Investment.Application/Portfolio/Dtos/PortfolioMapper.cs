@@ -95,13 +95,82 @@ namespace MutualFund.Investment.Application.Portfolio.Dtos
                 return (Math.Round(investedAmount, 2), 0m, 0m);
             }
 
-            var currentValue = Math.Round(units * currentNav, 2);
-            var profitLoss = Math.Round(currentValue - investedAmount, 2);
+            var currentValue = Math.Round(units * currentNav, 2, MidpointRounding.AwayFromZero);
+            var profitLoss = Math.Round(currentValue - investedAmount, 2, MidpointRounding.AwayFromZero);
             var profitLossPercent = investedAmount > 0m
                 ? Math.Round((profitLoss / investedAmount) * 100m, 4)
                 : 0m;
 
             return (currentValue, profitLoss, profitLossPercent);
+        }
+
+        /// <summary>
+        /// Represents a single holding input for folio-grouped valuation.
+        /// </summary>
+        public readonly record struct ValuationItem(
+            string? InvestorUserId,
+            string? SchemeCode,
+            string? FolioNumber,
+            decimal Units,
+            decimal PurchaseNav,
+            decimal InvestedAmount,
+            decimal CurrentNav,
+            decimal FallbackCurrentValue);
+
+        /// <summary>
+        /// Normalizes folio numbers across CAMS ("19962481115 / 0") and DB ("19962481115").
+        /// </summary>
+        public static string NormalizeFolio(string? folio)
+        {
+            if (string.IsNullOrWhiteSpace(folio)) return string.Empty;
+            var compact = System.Text.RegularExpressions.Regex.Replace(folio.Trim(), @"\s+", string.Empty);
+            if (compact.EndsWith("/0", StringComparison.Ordinal))
+                compact = compact[..^2];
+            return compact;
+        }
+
+        /// <summary>
+        /// Computes aggregate Current Value by summing units at the folio level (per investor,
+        /// scheme, folio, and snapshot NAV) and multiplying by CurrentNAV once per folio before
+        /// rounding to 2 decimal places — matching CAMS/registrar Market Value statements without
+        /// per-transaction rounding drift. Unchanged day-0 or missing-NAV holdings keep InvestedAmount.
+        /// </summary>
+        public static decimal CalculateAggregateCurrentValue(IEnumerable<ValuationItem> items)
+        {
+            decimal total = 0m;
+            var movedBuckets = new Dictionary<(string Investor, string Scheme, string Folio, decimal Nav), decimal>();
+
+            foreach (var item in items)
+            {
+                if (item.CurrentNav <= 0m)
+                {
+                    var fallback = item.FallbackCurrentValue > 0m ? item.FallbackCurrentValue : item.InvestedAmount;
+                    total += Math.Round(fallback, 2, MidpointRounding.AwayFromZero);
+                    continue;
+                }
+
+                // Preserve day-zero P&L = 0 when NAV has not moved since purchase.
+                if (item.PurchaseNav > 0m && Math.Abs(item.CurrentNav - item.PurchaseNav) < 0.0001m)
+                {
+                    total += Math.Round(item.InvestedAmount, 2, MidpointRounding.AwayFromZero);
+                    continue;
+                }
+
+                var key = (
+                    (item.InvestorUserId ?? string.Empty).Trim().ToUpperInvariant(),
+                    (item.SchemeCode ?? string.Empty).Trim().ToUpperInvariant(),
+                    NormalizeFolio(item.FolioNumber).ToUpperInvariant(),
+                    item.CurrentNav);
+
+                movedBuckets[key] = movedBuckets.GetValueOrDefault(key) + item.Units;
+            }
+
+            foreach (var kv in movedBuckets)
+            {
+                total += Math.Round(kv.Value * kv.Key.Nav, 2, MidpointRounding.AwayFromZero);
+            }
+
+            return Math.Round(total, 2, MidpointRounding.AwayFromZero);
         }
 
         /// <summary>

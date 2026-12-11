@@ -8,11 +8,13 @@ import { forkJoin } from 'rxjs';
 import { OrderService } from '../../core/services/order.service';
 import { SchemeService } from '../../core/services/scheme.service';
 import { AuthUserService } from '../../core/services/auth-user.service';
+import { AuthService } from '../../core/services/auth.service';
 import {
   BulkImportPreviewResponseDto,
   BulkImportPreviewRowDto,
   BulkImportConfirmRowDto,
-  BulkImportConfirmResultDto
+  BulkImportConfirmResultDto,
+  BulkImportSyncCostItemDto
 } from '../../core/models/order.model';
 import { SchemeEnrollmentDto } from '../../core/models/scheme.model';
 import { AuthUserDto } from '../../core/models/auth-user.model';
@@ -34,6 +36,7 @@ export class BulkImportComponent implements OnInit {
 
   parsing = false;
   importing = false;
+  syncingCost = false;
 
   schemes: SchemeEnrollmentDto[] = [];
   investors: AuthUserDto[] = [];
@@ -47,7 +50,8 @@ export class BulkImportComponent implements OnInit {
     private schemeService: SchemeService,
     private authUserService: AuthUserService,
     private router: Router,
-    private toastr: ToastrService
+    private toastr: ToastrService,
+    public auth: AuthService
   ) {}
 
   ngOnInit(): void {
@@ -114,6 +118,49 @@ export class BulkImportComponent implements OnInit {
 
   get duplicateCount(): number {
     return this.rows.filter(r => r.status === 'Duplicate').length;
+  }
+
+  get costMismatchRows(): BulkImportPreviewRowDto[] {
+    return this.rows.filter(r => r.status === 'Duplicate' && !!r.costMismatch && !!r.duplicateOrderId);
+  }
+
+  get costMismatchDbTotal(): number {
+    return this.costMismatchRows.reduce((s, r) => s + (Number(r.duplicateInvestedAmount) || 0), 0);
+  }
+
+  get costMismatchCasTotal(): number {
+    return this.costMismatchRows.reduce((s, r) => s + (Number(r.investedAmount) || 0), 0);
+  }
+
+  syncMismatchedCosts(): void {
+    const mismatched = this.costMismatchRows;
+    if (mismatched.length === 0 || this.syncingCost) return;
+
+    const items: BulkImportSyncCostItemDto[] = mismatched.map(r => ({
+      orderId: r.duplicateOrderId!,
+      orderNumber: r.duplicateOrderNumber || '',
+      investedAmount: Number(r.investedAmount)
+    }));
+
+    this.syncingCost = true;
+    const note = `CAS Cost Value sync (${this.preview?.fileName || 'CAS PDF'})`;
+    this.orderService.syncBulkImportCost(items, note).subscribe({
+      next: (res) => {
+        this.syncingCost = false;
+        mismatched.forEach(r => {
+          r.duplicateInvestedAmount = Number(r.investedAmount);
+          r.costMismatch = false;
+          r.statusNote = `Already exists (${r.duplicateOrderNumber})`;
+        });
+        this.toastr.success(
+          `Synced ${res.ordersUpdated} order(s) & recalculated ${res.snapshotsRecalculated} snapshot(s) to match CAS Cost Value.`
+        );
+      },
+      error: (err) => {
+        this.syncingCost = false;
+        this.toastr.error(err.error?.error || 'Failed to sync CAS cost values.');
+      }
+    });
   }
 
   autoFixAmfiNav(row: BulkImportPreviewRowDto): void {

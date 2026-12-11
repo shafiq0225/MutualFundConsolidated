@@ -34,7 +34,7 @@
     <div class="card upload-card">
       <div class="cas-banner">
         <h3><i class="fas fa-file-pdf pdf-icon"></i> CAMS / KFintech Consolidated Account Statement (.pdf)</h3>
-        <p>Automatically skips Gross &amp; Stamp Duty lines, imports Net Investment amounts, detects investor &amp; schemes, and prevents duplicate imports.</p>
+        <p>Automatically includes Stamp Duty in Invested Amount (matching CAMS Cost Value), detects investor &amp; schemes, and prevents duplicate imports.</p>
       </div>
 
       <div class="field password-field">
@@ -109,6 +109,21 @@
         <div class="val mono">₹{{ selectedTotalAmount | number:'1.2-2' }}</div>
       </div>
     </div>
+
+    @if (costMismatchRows.length > 0 && auth.isAdmin()) {
+      <div class="card sync-banner">
+        <div>
+          <strong>CAS Cost Value Sync Available ({{ costMismatchRows.length }} matched order(s))</strong>
+          <div class="sync-sub">
+            Existing DB total for these orders is ₹{{ costMismatchDbTotal | number:'1.2-2' }} vs CAS Cost Value ₹{{ costMismatchCasTotal | number:'1.2-2' }}. Syncing aligns Cost Value (including Stamp Duty) without changing units or NAV.
+          </div>
+        </div>
+        <button class="btn btn-primary" type="button" [disabled]="syncingCost || importing" (click)="syncMismatchedCosts()">
+          <i class="fas fa-arrows-rotate"></i>
+          {{ syncingCost ? 'Syncing Cost Values...' : ('Sync ' + costMismatchRows.length + ' Cost Value(s) to CAS') }}
+        </button>
+      </div>
+    }
 
     <div class="card table-wrap" style="margin-bottom: 16px;">
       <table>
@@ -250,6 +265,6 @@
   }
 </div>
 
-@if (parsing || importing) {
-  <app-loading-spinner [message]="parsing ? 'Parsing & validating CAS PDF...' : 'Creating orders, holdings & snapshots...'" />
+@if (parsing || importing || syncingCost) {
+  <app-loading-spinner [message]="parsing ? 'Parsing & validating CAS PDF...' : (syncingCost ? 'Aligning existing orders & snapshots to CAS Cost Value...' : 'Creating orders, holdings & snapshots...')" />
 }

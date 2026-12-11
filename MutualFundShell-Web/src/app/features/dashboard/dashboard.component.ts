@@ -129,7 +129,8 @@ export class DashboardComponent implements OnInit, OnDestroy {
     return new Intl.NumberFormat('en-IN', {
       style: 'currency',
       currency: 'INR',
-      maximumFractionDigits: 0
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2
     }).format(value || 0);
   }
 

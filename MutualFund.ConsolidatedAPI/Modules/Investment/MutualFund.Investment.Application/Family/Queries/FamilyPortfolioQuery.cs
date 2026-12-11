@@ -60,23 +60,27 @@ namespace MutualFund.Investment.Application.Family.Queries
 
                 foreach (var group in memberGroups)
                 {
-                    decimal invested = 0, currentValue = 0;
-                    var schemes = new HashSet<string>();
-
-                    foreach (var h in group)
-                    {
-                        invested += h.InvestedAmount;
-                        schemes.Add(h.SchemeCode);
-                        currentValue += snapshotMap.TryGetValue(h.Id, out var snap)
-                            ? snap.currentValue
-                            : h.InvestedAmount;
-                    }
+                    var mh = group.ToList();
+                    decimal invested = mh.Sum(h => h.InvestedAmount);
+                    var schemes = mh.Select(h => h.SchemeCode).ToHashSet();
+                    decimal currentValue = PortfolioMapper.CalculateAggregateCurrentValue(
+                        mh.Select(h =>
+                        {
+                            var hasSnap = snapshotMap.TryGetValue(h.Id, out var snap);
+                            return new PortfolioMapper.ValuationItem(
+                                h.InvestorUserId,
+                                h.SchemeCode,
+                                h.FolioNumber,
+                                h.Units,
+                                h.PurchaseNAV,
+                                h.InvestedAmount,
+                                hasSnap ? snap.currentNAV : 0m,
+                                hasSnap ? snap.currentValue : h.InvestedAmount);
+                        }));
 
                     var gain = currentValue - invested;
                     var gainPct = invested > 0
                         ? Math.Round((gain / invested) * 100, 4) : 0;
-
-                    var mh = group.ToList();
 
                     members.Add(new MemberSummaryDto
                     {
@@ -204,7 +208,20 @@ namespace MutualFund.Investment.Application.Family.Queries
                 }
 
                 var totalInvested = cards.Sum(c => c.InvestedAmount);
-                var totalValue = cards.Sum(c => c.CurrentValue);
+                var totalValue = PortfolioMapper.CalculateAggregateCurrentValue(
+                    holdingList.Select(h =>
+                    {
+                        var hasSnap = snapshotMap.TryGetValue(h.Id, out var snap);
+                        return new PortfolioMapper.ValuationItem(
+                            h.InvestorUserId,
+                            h.SchemeCode,
+                            h.FolioNumber,
+                            h.Units,
+                            h.PurchaseNAV,
+                            h.InvestedAmount,
+                            hasSnap ? snap.currentNAV : 0m,
+                            hasSnap ? snap.currentValue : h.InvestedAmount);
+                    }));
                 var totalGain = totalValue - totalInvested;
                 var totalGainPct = totalInvested > 0
                     ? Math.Round((totalGain / totalInvested) * 100, 4) : 0;
