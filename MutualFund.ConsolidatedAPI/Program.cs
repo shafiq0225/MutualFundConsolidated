@@ -232,6 +232,7 @@ builder.Services.AddCors(options =>
               .AllowAnyHeader()
               .AllowAnyMethod()
               .AllowCredentials()
+              .WithExposedHeaders("X-Api-Deployed-At-Utc", "X-Api-Deployed-At-Ist", "Token-Expired")
               .SetPreflightMaxAge(TimeSpan.FromHours(24));
     });
 });
@@ -397,6 +398,26 @@ using (var scope = app.Services.CreateScope())
     }
 }
 
+var deployMetaAttr = typeof(Program).Assembly
+    .GetCustomAttributes(typeof(System.Reflection.AssemblyMetadataAttribute), false)
+    .OfType<System.Reflection.AssemblyMetadataAttribute>()
+    .FirstOrDefault(a => string.Equals(a.Key, "DeployedAtUtc", StringComparison.OrdinalIgnoreCase))?.Value;
+
+var builtUtc = DateTimeOffset.TryParse(
+    deployMetaAttr,
+    System.Globalization.CultureInfo.InvariantCulture,
+    System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal,
+    out var parsedBuiltUtc)
+    ? parsedBuiltUtc
+    : new DateTimeOffset(System.IO.File.GetLastWriteTimeUtc(typeof(Program).Assembly.Location), TimeSpan.Zero);
+
+var istOffset = TimeSpan.FromHours(5.5);
+var apiDeployedAtUtc = builtUtc.ToString("yyyy-MM-ddTHH:mm:ss'Z'", System.Globalization.CultureInfo.InvariantCulture);
+var apiDeployedAtIst = builtUtc.ToOffset(istOffset).ToString("dd MMM yyyy, hh:mm:ss tt 'IST'", System.Globalization.CultureInfo.InvariantCulture);
+var startedUtc = DateTimeOffset.UtcNow;
+var apiStartedAtUtc = startedUtc.ToString("yyyy-MM-ddTHH:mm:ss'Z'", System.Globalization.CultureInfo.InvariantCulture);
+var apiStartedAtIst = startedUtc.ToOffset(istOffset).ToString("dd MMM yyyy, hh:mm:ss tt 'IST'", System.Globalization.CultureInfo.InvariantCulture);
+
 // ── Middleware Pipeline ───────────────────────────────────────────
 // GlobalExceptionHandler MUST be first so it wraps the entire pipeline
 // and returns JSON error responses to the frontend. Do NOT put
@@ -406,6 +427,16 @@ app.UseMiddleware<GlobalExceptionMiddleware>();
 
 app.UseResponseCompression();
 app.UseCors("AllowAll");
+app.Use(async (ctx, next) =>
+{
+    ctx.Response.OnStarting(() =>
+    {
+        ctx.Response.Headers["X-Api-Deployed-At-Utc"] = apiDeployedAtUtc;
+        ctx.Response.Headers["X-Api-Deployed-At-Ist"] = apiDeployedAtIst;
+        return Task.CompletedTask;
+    });
+    await next();
+});
 app.UseSwagger();
 app.UseSwaggerUI(c =>
 {
@@ -414,7 +445,15 @@ app.UseSwaggerUI(c =>
 });
 
 app.MapGet("/", () => Results.Redirect("/swagger"));
-app.MapGet("/health", () => Results.Ok(new { status = "Healthy", timestamp = DateTime.UtcNow }));
+app.MapGet("/health", () => Results.Ok(new
+{
+    status = "Healthy",
+    timestamp = DateTime.UtcNow,
+    deployedAtUtc = apiDeployedAtUtc,
+    deployedAtIst = apiDeployedAtIst,
+    startedAtUtc = apiStartedAtUtc,
+    startedAtIst = apiStartedAtIst
+}));
 
 app.UseAuthentication();
 app.UseAuthorization();

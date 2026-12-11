@@ -1,9 +1,10 @@
-import { HttpInterceptorFn, HttpErrorResponse, HttpRequest, HttpHandlerFn, HttpEvent } from '@angular/common/http';
+import { HttpInterceptorFn, HttpErrorResponse, HttpRequest, HttpHandlerFn, HttpEvent, HttpResponse } from '@angular/common/http';
 import { inject } from '@angular/core';
 import { AuthService } from '../services/auth.service';
 import { AuthCookieService } from '../services/auth-cookie.service';
+import { DeployMetadataService } from '../services/deploy-metadata.service';
 import { environment } from '../../../environments/environment';
-import { catchError, switchMap, throwError, BehaviorSubject, filter, take, Observable } from 'rxjs';
+import { catchError, switchMap, throwError, BehaviorSubject, filter, take, Observable, tap } from 'rxjs';
 
 let isRefreshing = false;
 const refreshTokenSubject = new BehaviorSubject<string | null>(null);
@@ -11,6 +12,7 @@ const refreshTokenSubject = new BehaviorSubject<string | null>(null);
 export const authInterceptor: HttpInterceptorFn = (req, next) => {
   const authService = inject(AuthService);
   const authCookie = inject(AuthCookieService);
+  const deployMeta = inject(DeployMetadataService);
 
   const token = authCookie.getToken() || authService.getAccessToken();
   const isGatewayRequest = req.url.startsWith(environment.apiUrl);
@@ -28,6 +30,14 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
   }
 
   return next(authReq).pipe(
+    tap((event) => {
+      if (isGatewayRequest && event instanceof HttpResponse) {
+        deployMeta.setApiDeployment(
+          event.headers.get('X-Api-Deployed-At-Ist'),
+          event.headers.get('X-Api-Deployed-At-Utc')
+        );
+      }
+    }),
     catchError((error) => {
       if (
         error instanceof HttpErrorResponse && 
