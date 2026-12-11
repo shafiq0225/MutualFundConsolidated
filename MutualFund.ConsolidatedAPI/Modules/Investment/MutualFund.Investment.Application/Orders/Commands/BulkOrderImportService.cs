@@ -94,39 +94,11 @@ namespace MutualFund.Investment.Application.Orders.Commands
             {
                 var ids = distinctItems.Select(x => x.OrderId).ToList();
                 var orders = (await conn.QueryAsync<SyncOrderRow>(
-                    @"SELECT Id, OrderNumber, InvestedAmount, PurchaseNAV, UnitsAllotted
+                    @"SELECT Id, OrderNumber, InvestedAmount
                       FROM investmentorders WHERE Id IN @Ids",
-                    new { Ids = ids }, tx)).ToDictionary(o => o.Id);
+                    new { Ids = ids }, tx, commandTimeout: 60)).ToDictionary(o => o.Id);
 
-                var holdings = (await conn.QueryAsync<SyncHoldingRow>(
-                    @"SELECT Id, OrderId, Units, PurchaseNAV, InvestedAmount
-                      FROM holdings WHERE OrderId IN @Ids",
-                    new { Ids = ids }, tx)).ToDictionary(h => h.OrderId);
-
-                var holdingIds = holdings.Values.Select(h => h.Id).ToList();
-                var snapsByHolding = new Dictionary<int, List<SyncSnapshotRow>>();
-                if (holdingIds.Count > 0)
-                {
-                    var allSnaps = await conn.QueryAsync<SyncSnapshotRow>(
-                        @"SELECT Id, HoldingId, CurrentNAV
-                          FROM portfoliosnapshots WHERE HoldingId IN @HoldingIds",
-                        new { HoldingIds = holdingIds }, tx);
-                    foreach (var s in allSnaps)
-                    {
-                        if (!snapsByHolding.TryGetValue(s.HoldingId, out var list))
-                        {
-                            list = new List<SyncSnapshotRow>();
-                            snapsByHolding[s.HoldingId] = list;
-                        }
-                        list.Add(s);
-                    }
-                }
-
-                var now = DateTime.UtcNow;
-                var orderUpdates = new List<object>();
-                var holdingUpdates = new List<object>();
-                var snapUpdates = new List<object>();
-                var changedOrderNumbers = new List<string>();
+                var changed = new List<(int Id, string OrderNumber, decimal TargetAmount)>();
                 decimal oldSum = 0m, newSum = 0m;
 
                 foreach (var item in distinctItems)
@@ -140,94 +112,106 @@ namespace MutualFund.Investment.Application.Orders.Commands
 
                     oldSum += existing.InvestedAmount;
                     newSum += targetAmt;
-                    changedOrderNumbers.Add(existing.OrderNumber);
+                    changed.Add((existing.Id, existing.OrderNumber, targetAmt));
+                }
 
-                    orderUpdates.Add(new { Id = existing.Id, InvestedAmount = targetAmt, UpdatedAt = now });
+                if (changed.Count == 0)
+                {
+                    await tx.CommitAsync();
+                    return Result<BulkImportSyncCostResultDto>.Success(new BulkImportSyncCostResultDto());
+                }
 
-                    if (holdings.TryGetValue(existing.Id, out var holding))
+                var now = DateTime.UtcNow;
+                var changedIds = changed.Select(c => c.Id).ToList();
+                int ordersUpdated = 0;
+
+                // Batch orders in single parameterized CASE UPDATE statement(s) to avoid per-row WAN round-trips.
+                const int chunkSize = 250;
+                for (int offset = 0; offset < changed.Count; offset += chunkSize)
+                {
+                    var slice = changed.Skip(offset).Take(chunkSize).ToList();
+                    var dp = new DynamicParameters();
+                    var caseSb = new System.Text.StringBuilder("CASE Id ");
+                    var sliceIds = new List<int>(slice.Count);
+
+                    for (int idx = 0; idx < slice.Count; idx++)
                     {
-                        holdingUpdates.Add(new { Id = holding.Id, InvestedAmount = targetAmt });
-
-                        if (snapsByHolding.TryGetValue(holding.Id, out var snaps))
-                        {
-                            foreach (var snap in snaps)
-                            {
-                                var (val, pnl, pnlPct) = PortfolioMapper.CalculateValuation(
-                                    holding.Units,
-                                    snap.CurrentNAV,
-                                    holding.PurchaseNAV,
-                                    targetAmt);
-
-                                snapUpdates.Add(new
-                                {
-                                    Id = snap.Id,
-                                    InvestedAmount = targetAmt,
-                                    CurrentValue = val,
-                                    ProfitLoss = pnl,
-                                    ProfitLossPercent = pnlPct
-                                });
-                            }
-                        }
+                        var pId = $"id{idx}";
+                        var pAmt = $"amt{idx}";
+                        dp.Add(pId, slice[idx].Id);
+                        dp.Add(pAmt, slice[idx].TargetAmount);
+                        caseSb.Append($"WHEN @{pId} THEN @{pAmt} ");
+                        sliceIds.Add(slice[idx].Id);
                     }
+                    caseSb.Append("END");
+                    dp.Add("Now", now);
+                    dp.Add("SliceIds", sliceIds);
+
+                    ordersUpdated += await conn.ExecuteAsync(
+                        $@"UPDATE investmentorders
+                           SET InvestedAmount = {caseSb}, UpdatedAt = @Now
+                           WHERE Id IN @SliceIds",
+                        dp, tx, commandTimeout: 60);
                 }
 
-                if (orderUpdates.Count > 0)
-                {
-                    await conn.ExecuteAsync(
-                        @"UPDATE investmentorders
-                          SET InvestedAmount = @InvestedAmount, UpdatedAt = @UpdatedAt
-                          WHERE Id = @Id",
-                        orderUpdates, tx);
-                }
+                // Set-based single UPDATE for all matching holdings.
+                int holdingsUpdated = await conn.ExecuteAsync(
+                    @"UPDATE holdings h
+                      INNER JOIN investmentorders o ON o.Id = h.OrderId
+                      SET h.InvestedAmount = o.InvestedAmount
+                      WHERE h.OrderId IN @ChangedIds",
+                    new { ChangedIds = changedIds }, tx, commandTimeout: 60);
 
-                if (holdingUpdates.Count > 0)
-                {
-                    await conn.ExecuteAsync(
-                        @"UPDATE holdings
-                          SET InvestedAmount = @InvestedAmount
-                          WHERE Id = @Id",
-                        holdingUpdates, tx);
-                }
+                // Set-based single UPDATE across all snapshots for those holdings (matches PortfolioMapper.CalculateValuation).
+                int snapshotsRecalculated = await conn.ExecuteAsync(
+                    @"UPDATE portfoliosnapshots ps
+                      INNER JOIN holdings h ON h.Id = ps.HoldingId
+                      SET
+                          ps.InvestedAmount = h.InvestedAmount,
+                          ps.CurrentValue = CASE
+                              WHEN h.PurchaseNAV > 0 AND ABS(ps.CurrentNAV - h.PurchaseNAV) < 0.0001
+                                  THEN ROUND(h.InvestedAmount, 2)
+                              ELSE ROUND(h.Units * ps.CurrentNAV, 2)
+                          END,
+                          ps.ProfitLoss = CASE
+                              WHEN h.PurchaseNAV > 0 AND ABS(ps.CurrentNAV - h.PurchaseNAV) < 0.0001
+                                  THEN 0
+                              ELSE ROUND(ROUND(h.Units * ps.CurrentNAV, 2) - h.InvestedAmount, 2)
+                          END,
+                          ps.ProfitLossPercent = CASE
+                              WHEN h.PurchaseNAV > 0 AND ABS(ps.CurrentNAV - h.PurchaseNAV) < 0.0001
+                                  THEN 0
+                              WHEN h.InvestedAmount > 0
+                                  THEN ROUND(((ROUND(h.Units * ps.CurrentNAV, 2) - h.InvestedAmount) / h.InvestedAmount) * 100, 4)
+                              ELSE 0
+                          END
+                      WHERE h.OrderId IN @ChangedIds",
+                    new { ChangedIds = changedIds }, tx, commandTimeout: 120);
 
-                if (snapUpdates.Count > 0)
-                {
-                    await conn.ExecuteAsync(
-                        @"UPDATE portfoliosnapshots
-                          SET InvestedAmount = @InvestedAmount,
-                              CurrentValue = @CurrentValue,
-                              ProfitLoss = @ProfitLoss,
-                              ProfitLossPercent = @ProfitLossPercent
-                          WHERE Id = @Id",
-                        snapUpdates, tx);
-                }
+                var label = string.Join(", ", changed.Take(8).Select(c => c.OrderNumber));
+                if (changed.Count > 8)
+                    label += $" (+{changed.Count - 8} more)";
 
-                if (changedOrderNumbers.Count > 0)
-                {
-                    var label = string.Join(", ", changedOrderNumbers.Take(8));
-                    if (changedOrderNumbers.Count > 8)
-                        label += $" (+{changedOrderNumbers.Count - 8} more)";
-
-                    await OrderCorrectionService.InsertAuditLogAsync(
-                        conn,
-                        tx,
-                        null,
-                        label,
-                        "EDITED",
-                        adminUserId,
-                        adminName,
-                        $"CAS Cost Value sync across {orderUpdates.Count} order(s): ₹{oldSum:F2} → ₹{newSum:F2}; recalculated {snapUpdates.Count} snapshot(s)",
-                        string.IsNullOrWhiteSpace(dto.SourceNote)
-                            ? "CAS Cost Value alignment (Stamp Duty included)"
-                            : dto.SourceNote.Trim());
-                }
+                await OrderCorrectionService.InsertAuditLogAsync(
+                    conn,
+                    tx,
+                    null,
+                    label,
+                    "EDITED",
+                    adminUserId,
+                    adminName,
+                    $"CAS Cost Value sync across {ordersUpdated} order(s): ₹{oldSum:F2} → ₹{newSum:F2}; recalculated {snapshotsRecalculated} snapshot(s)",
+                    string.IsNullOrWhiteSpace(dto.SourceNote)
+                        ? "CAS Cost Value alignment (Stamp Duty included)"
+                        : dto.SourceNote.Trim());
 
                 await tx.CommitAsync();
 
                 return Result<BulkImportSyncCostResultDto>.Success(new BulkImportSyncCostResultDto
                 {
-                    OrdersUpdated = orderUpdates.Count,
-                    HoldingsUpdated = holdingUpdates.Count,
-                    SnapshotsRecalculated = snapUpdates.Count
+                    OrdersUpdated = ordersUpdated,
+                    HoldingsUpdated = holdingsUpdated,
+                    SnapshotsRecalculated = snapshotsRecalculated
                 });
             }
             catch (Exception ex)
@@ -1087,24 +1071,6 @@ namespace MutualFund.Investment.Application.Orders.Commands
             public int Id { get; set; }
             public string OrderNumber { get; set; } = string.Empty;
             public decimal InvestedAmount { get; set; }
-            public decimal? PurchaseNAV { get; set; }
-            public decimal? UnitsAllotted { get; set; }
-        }
-
-        private class SyncHoldingRow
-        {
-            public int Id { get; set; }
-            public int OrderId { get; set; }
-            public decimal Units { get; set; }
-            public decimal PurchaseNAV { get; set; }
-            public decimal InvestedAmount { get; set; }
-        }
-
-        private class SyncSnapshotRow
-        {
-            public int Id { get; set; }
-            public int HoldingId { get; set; }
-            public decimal CurrentNAV { get; set; }
         }
     }
 }
