@@ -117,6 +117,9 @@
           <div class="sync-sub">
             Existing DB total for these orders is ₹{{ costMismatchDbTotal | number:'1.2-2' }} vs CAS Cost Value ₹{{ costMismatchCasTotal | number:'1.2-2' }}. Syncing aligns Cost Value (including Stamp Duty) without changing units or NAV.
           </div>
+          @if (syncError) {
+            <div class="sync-sub" style="color: #dc2626; font-weight: 600;">{{ syncError }}</div>
+          }
         </div>
         <button class="btn btn-primary" type="button" [disabled]="syncingCost || importing" (click)="syncMismatchedCosts()">
           <i class="fas fa-arrows-rotate"></i>
