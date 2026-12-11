@@ -568,13 +568,16 @@ export class InvestorComponent implements OnInit {
     );
     
     // Defer scroll slightly to guarantee Angular hides the list view, updates heights, and renders the detail view first.
-    // Try multiple scroll targets to cover different browser and parent shell layouts.
     setTimeout(() => {
-      const scrollConfig: ScrollToOptions = { top: 0, behavior: 'auto' };
-      window.scrollTo(scrollConfig);
-      document.documentElement.scrollTo(scrollConfig);
-      document.body.scrollTo(scrollConfig);
-      document.querySelector('.shell-content')?.scrollTo(scrollConfig);
+      const wrap = document.querySelector('.wrap');
+      if (wrap) {
+        wrap.scrollIntoView({ block: 'start', behavior: 'auto' });
+        // Also nudge the page itself in case the scroll container is an ancestor.
+        const rect = wrap.getBoundingClientRect();
+        window.scrollTo({ top: window.scrollY + rect.top, behavior: 'auto' });
+      } else {
+        window.scrollTo({ top: 0, behavior: 'auto' });
+      }
     }, 50);
   }
 
@@ -582,6 +585,17 @@ export class InvestorComponent implements OnInit {
     this.selectedScheme = null;
     this.showDetailView = false;
     this.ledgerRows = [];
+
+    // Defer scroll so Angular re-renders the dashboard view, then bring the
+    // scheme grid back into view.
+    setTimeout(() => {
+      const grid = document.querySelector('.scheme-grid');
+      if (grid) {
+        grid.scrollIntoView({ block: 'start', behavior: 'auto' });
+        const rect = grid.getBoundingClientRect();
+        window.scrollTo({ top: window.scrollY + rect.top, behavior: 'auto' });
+      }
+    }, 50);
   }
 
   get filteredLedgerRows(): HoldingDto[] {
