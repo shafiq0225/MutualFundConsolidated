@@ -138,6 +138,9 @@ namespace MutualFund.Investment.API.Controllers
         [Authorize(Policy = "AnyRole")]
         public async Task<IActionResult> GetDailyUpdateStatus()
         {
+            if (_navSyncCoordinator != null)
+                await _navSyncCoordinator.WaitForSyncAsync(TimeSpan.FromSeconds(30), HttpContext.RequestAborted);
+
             var istTz = GetIstTimeZone();
             var nowIst = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, istTz);
             var todayIst = nowIst.Date;
