@@ -119,3 +119,47 @@ export interface AnalyticsMonthOrderDto {
   unitsAllotted?: number | null;
   paymentMode: string;
 }
+
+// ── XIRR (money-weighted returns) ──────────────────────────────
+export interface XirrResponseDto {
+  portfolio: XirrSummaryDto;
+  schemes: XirrSchemeRowDto[];
+  investors: XirrInvestorRowDto[];
+}
+
+export interface XirrSummaryDto {
+  totalInvested: number;
+  currentValue: number;
+  xirrPercent: number | null;
+  simpleReturnPercent: number;
+  orderCount: number;
+  cashFlowCount: number;
+  valuationDate: string;
+  hasData: boolean;
+  timeline: XirrTimelinePointDto[];
+}
+
+export interface XirrTimelinePointDto {
+  label: string;
+  cumulativeInvested: number;
+  orderCount: number;
+}
+
+export interface XirrSchemeRowDto {
+  schemeCode: string;
+  schemeName: string;
+  invested: number;
+  currentValue: number;
+  xirrPercent: number | null;
+  simpleReturnPercent: number;
+  orderCount: number;
+}
+
+export interface XirrInvestorRowDto {
+  investorUserId: string;
+  investorName: string;
+  invested: number;
+  currentValue: number;
+  xirrPercent: number | null;
+  simpleReturnPercent: number;
+}

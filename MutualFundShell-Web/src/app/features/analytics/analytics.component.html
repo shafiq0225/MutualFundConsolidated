@@ -48,6 +48,12 @@
             [class.active]="activeTab === 'h2h'"
             (click)="setTab('h2h')"
           >Head-to-Head</button>
+          <button
+            type="button"
+            role="tab"
+            [class.active]="activeTab === 'xirr'"
+            (click)="setTab('xirr')"
+          >XIRR</button>
         </div>
       </div>
     </div>
@@ -717,6 +723,318 @@
       </div>
     </div>
   </section>
+
+  <!-- ══ TAB 5: XIRR / MONEY-WEIGHTED RETURNS ══════════════════════ -->
+  <section *ngIf="activeTab === 'xirr'" class="tab-section">
+    <div class="section-toolbar">
+      <div class="pill-group">
+        <span class="lbl-inline">Period:</span>
+        <select class="investor-select" [(ngModel)]="xirrYearsBack" (ngModelChange)="onXirrPeriodChange()" aria-label="XIRR period">
+          <option *ngFor="let p of xirrPeriods" [ngValue]="p.value">{{ p.label }}</option>
+        </select>
+        <span class="hint-text">XIRR weights each investment by how long your money was actually in market</span>
+      </div>
+    </div>
+
+    <div *ngIf="xirrLoading" class="card empty-state">
+      <i class="fas fa-spinner fa-spin"></i>
+      <h3>Computing XIRR...</h3>
+      <p>Analysing cash-flow timing across your orders.</p>
+    </div>
+
+    <div *ngIf="xirrError && !xirrLoading" class="card empty-state">
+      <i class="fas fa-exclamation-triangle"></i>
+      <h3>Could not load XIRR analytics</h3>
+      <p>Please try again.</p>
+      <button type="button" class="yr-pill" (click)="loadXirr()">Retry</button>
+    </div>
+
+    <ng-container *ngIf="!xirrLoading && !xirrError && xirrData">
+    <div *ngIf="!xirrData.portfolio.hasData" class="card empty-state">
+      <i class="fas fa-chart-line"></i>
+      <h3>No Active Orders Found</h3>
+      <p>XIRR appears once you have active investments with NAV data.</p>
+    </div>
+
+    <ng-container *ngIf="xirrData.portfolio.hasData">
+    <!-- KPI Strip -->
+    <div class="section-toolbar">
+      <div class="kpi-strip xirr-strip">
+        <div class="kpi-box">
+          <div class="lbl">Total Invested</div>
+          <div class="val mono">₹{{ xirrData.portfolio.totalInvested | number:'1.0-0' }}</div>
+          <div class="sub-muted">{{ xirrData.portfolio.orderCount }} orders</div>
+        </div>
+        <div class="kpi-box">
+          <div class="lbl">Current Value</div>
+          <div class="val mono">₹{{ xirrData.portfolio.currentValue | number:'1.2-2' }}</div>
+          <div class="sub-muted">as of {{ xirrData.portfolio.valuationDate | date:'dd MMM yyyy' }}</div>
+        </div>
+        <div class="kpi-box xirr-headline">
+          <div class="lbl">XIRR (p.a.) <span class="new-pill">NEW</span></div>
+          <div class="val mono pos" *ngIf="xirrData.portfolio.xirrPercent != null">
+            {{ xirrData.portfolio.xirrPercent | number:'1.1-1' }}%
+          </div>
+          <div class="val mono muted" *ngIf="xirrData.portfolio.xirrPercent == null">—</div>
+          <div class="sub-muted">money-weighted annualized return</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Simple vs XIRR comparison -->
+    <div class="card xirr-compare" *ngIf="xirrData.portfolio.xirrPercent != null">
+      <div class="compare-row">
+        <span class="compare-lbl">Simple Return</span>
+        <span class="compare-chip">{{ xirrData.portfolio.simpleReturnPercent | number:'1.1-1' }}%</span>
+        <i class="fas fa-arrow-right compare-arrow"></i>
+        <span class="compare-lbl">XIRR</span>
+        <span class="compare-chip pos-chip">{{ xirrData.portfolio.xirrPercent | number:'1.1-1' }}% p.a.</span>
+        <span class="compare-note" *ngIf="xirrGap !== null">
+          {{ xirrGap >= 0 ? '▼' : '▲' }} {{ xirrGap | number:'1.1-1' }} pts vs simple —
+          <a class="info-link" (click)="openXirrModal()">ⓘ How XIRR works</a>
+        </span>
+        <span class="compare-note" *ngIf="xirrGap === null">
+          <a class="info-link" (click)="openXirrModal()">ⓘ How XIRR works</a>
+        </span>
+      </div>
+    </div>
+
+    <!-- Per-Scheme Table -->
+    <div class="card table-card desktop-only">
+      <div class="card-head">
+        <h3>Per-Scheme XIRR — Money-Weighted Returns</h3>
+        <span class="hint-text">Sorted by invested amount · each scheme's cash flows weighted by time in market</span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Scheme</th>
+              <th class="right">Invested</th>
+              <th class="right">Current Value</th>
+              <th class="right">XIRR (p.a.)</th>
+              <th class="right">Simple Return</th>
+              <th class="right">Gap</th>
+              <th class="right">Cash Flows</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr *ngFor="let s of xirrData.schemes">
+              <td class="scheme-col">{{ s.schemeName }}</td>
+              <td class="right mono">₹{{ s.invested | number:'1.2-2' }}</td>
+              <td class="right mono">₹{{ s.currentValue | number:'1.2-2' }}</td>
+              <td class="right mono bold" [class.pos]="(s.xirrPercent ?? 0) >= 0" [class.neg]="(s.xirrPercent ?? 0) < 0">
+                <ng-container *ngIf="s.xirrPercent != null">{{ s.xirrPercent | number:'1.1-1' }}%</ng-container>
+                <ng-container *ngIf="s.xirrPercent == null">—</ng-container>
+              </td>
+              <td class="right mono">{{ s.simpleReturnPercent | number:'1.1-1' }}%</td>
+              <td class="right mono muted">
+                <ng-container *ngIf="s.xirrPercent != null">
+                  <span [class.pos]="(s.simpleReturnPercent - s.xirrPercent) < 0" [class.neg]="(s.simpleReturnPercent - s.xirrPercent) > 0">
+                    {{ (s.simpleReturnPercent - s.xirrPercent) > 0 ? '▼' : '▲' }} {{ (s.simpleReturnPercent - s.xirrPercent) | number:'1.1-1' }} pts
+                  </span>
+                </ng-container>
+                <span *ngIf="s.xirrPercent == null">—</span>
+              </td>
+              <td class="right mono">{{ s.orderCount }} orders</td>
+            </tr>
+          </tbody>
+          <tfoot>
+            <tr class="total-row">
+              <td>PORTFOLIO TOTAL</td>
+              <td class="right mono">₹{{ xirrData.portfolio.totalInvested | number:'1.2-2' }}</td>
+              <td class="right mono">₹{{ xirrData.portfolio.currentValue | number:'1.2-2' }}</td>
+              <td class="right mono pos">
+                <ng-container *ngIf="xirrData.portfolio.xirrPercent != null">{{ xirrData.portfolio.xirrPercent | number:'1.1-1' }}%</ng-container>
+                <ng-container *ngIf="xirrData.portfolio.xirrPercent == null">—</ng-container>
+              </td>
+              <td class="right mono">{{ xirrData.portfolio.simpleReturnPercent | number:'1.1-1' }}%</td>
+              <td class="right mono">
+                <ng-container *ngIf="xirrGap !== null">{{ xirrGap >= 0 ? '▼' : '▲' }} {{ xirrGap | number:'1.1-1' }} pts</ng-container>
+                <ng-container *ngIf="xirrGap === null">—</ng-container>
+              </td>
+              <td class="right mono">{{ xirrData.portfolio.orderCount }} orders</td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+      <div class="footnote">
+        ▲/▼ = whether XIRR is higher or lower than simple return. Large negative gaps are typical for SIP-heavy equity schemes — money arrived later, so it spent less time in market.
+      </div>
+    </div>
+
+    <!-- Per-Investor Table -->
+    <div class="card table-card desktop-only">
+      <div class="card-head">
+        <h3>Per-Investor XIRR — Family Comparison</h3>
+        <span class="hint-text">Each member's XIRR uses only their own orders — comparable regardless of when they started investing</span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Investor</th>
+              <th class="right">Invested</th>
+              <th class="right">Current Value</th>
+              <th class="right">XIRR (p.a.)</th>
+              <th class="right">Simple Return</th>
+              <th class="right">Share of Portfolio</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr *ngFor="let inv of xirrData.investors">
+              <td class="scheme-col">{{ inv.investorName }}</td>
+              <td class="right mono">₹{{ inv.invested | number:'1.2-2' }}</td>
+              <td class="right mono">₹{{ inv.currentValue | number:'1.2-2' }}</td>
+              <td class="right mono bold pos">
+                <ng-container *ngIf="inv.xirrPercent != null">{{ inv.xirrPercent | number:'1.1-1' }}%</ng-container>
+                <ng-container *ngIf="inv.xirrPercent == null">—</ng-container>
+              </td>
+              <td class="right mono">{{ inv.simpleReturnPercent | number:'1.1-1' }}%</td>
+              <td class="right mono">
+                <ng-container *ngIf="xirrData.portfolio.currentValue > 0">
+                  {{ (inv.currentValue / xirrData.portfolio.currentValue * 100) | number:'1.1-1' }}%
+                </ng-container>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Mobile Cards: XIRR schemes + investors -->
+    <div class="mobile-only m-cards">
+      <div class="m-card" *ngFor="let s of xirrData.schemes">
+        <div class="m-card-head">
+          <div class="m-title">{{ s.schemeName }}</div>
+          <div class="m-badge-val mono" [class.pos]="(s.xirrPercent ?? 0) >= 0" [class.neg]="(s.xirrPercent ?? 0) < 0">
+            <ng-container *ngIf="s.xirrPercent != null">{{ s.xirrPercent | number:'1.1-1' }}%</ng-container>
+            <ng-container *ngIf="s.xirrPercent == null">—</ng-container>
+          </div>
+        </div>
+        <div class="m-grid">
+          <div class="m-kv">
+            <span>Invested</span>
+            <strong class="mono">₹{{ s.invested | number:'1.0-0' }}</strong>
+          </div>
+          <div class="m-kv">
+            <span>Value</span>
+            <strong class="mono">₹{{ s.currentValue | number:'1.0-0' }}</strong>
+          </div>
+          <div class="m-kv">
+            <span>Simple Return</span>
+            <strong class="mono">{{ s.simpleReturnPercent | number:'1.1-1' }}%</strong>
+          </div>
+          <div class="m-kv">
+            <span>Cash Flows</span>
+            <strong class="mono">{{ s.orderCount }} orders</strong>
+          </div>
+        </div>
+      </div>
+
+      <div class="m-card m-total">
+        <div class="m-card-head">
+          <div class="m-title">
+            Portfolio Total — XIRR
+            <ng-container *ngIf="xirrData.portfolio.xirrPercent != null">{{ xirrData.portfolio.xirrPercent | number:'1.1-1' }}% p.a.</ng-container>
+          </div>
+          <div class="m-badge-val mono">₹{{ xirrData.portfolio.currentValue | number:'1.0-0' }}</div>
+        </div>
+        <div class="m-grid">
+          <div class="m-kv">
+            <span>Invested</span>
+            <strong class="mono">₹{{ xirrData.portfolio.totalInvested | number:'1.0-0' }}</strong>
+          </div>
+          <div class="m-kv">
+            <span>Simple Return</span>
+            <strong class="mono">{{ xirrData.portfolio.simpleReturnPercent | number:'1.1-1' }}%</strong>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Cash-Flow Timeline -->
+    <div class="card table-card">
+      <div class="card-head">
+        <h3>Cash-Flow Timeline</h3>
+        <span class="hint-text">Each step up = a month of purchases · the green endpoint = current portfolio value</span>
+      </div>
+      <div class="xirr-chart" *ngIf="xirrChart">
+        <div class="xirr-legend">
+          <span class="lg-invest">Cumulative Invested</span>
+          <span class="lg-value">Current Value</span>
+          <span class="lg-dot">Purchase Orders</span>
+        </div>
+        <svg viewBox="0 0 900 260" class="timeline-svg" preserveAspectRatio="none">
+          <g stroke="#eef1f5" stroke-width="1">
+            <line x1="80" y1="40" x2="860" y2="40"/>
+            <line x1="80" y1="100" x2="860" y2="100"/>
+            <line x1="80" y1="160" x2="860" y2="160"/>
+            <line x1="80" y1="220" x2="860" y2="220"/>
+          </g>
+          <g font-size="11" fill="#6b7686" text-anchor="end">
+            <text *ngFor="let yl of xirrChart!.yLabels" [attr.x]="72" [attr.y]="yl.y">{{ yl.text }}</text>
+          </g>
+          <g font-size="11" fill="#6b7686" text-anchor="middle">
+            <text x="80" y="245">{{ xirrChart!.firstLabel }}</text>
+            <text x="440" y="245">{{ xirrChart!.midLabel }}</text>
+            <text x="800" y="245">{{ xirrChart!.lastLabel }}</text>
+          </g>
+          <path [attr.d]="xirrChart!.areaPath" fill="#2563eb" fill-opacity="0.07"/>
+          <path [attr.d]="xirrChart!.investedPath" fill="none" stroke="#2563eb" stroke-width="2.5"/>
+          <g fill="#d97706">
+            <circle *ngFor="let m of xirrChart!.markers" [attr.cx]="m.x" [attr.cy]="m.y" r="3.5"/>
+          </g>
+          <line [attr.x1]="xirrChart!.valueX" [attr.y1]="xirrChart!.valueY" [attr.x2]="xirrChart!.valueX" [attr.y2]="220" stroke="#16a34a" stroke-width="1.5" stroke-dasharray="3,3"/>
+          <circle [attr.cx]="xirrChart!.valueX" [attr.cy]="xirrChart!.valueY" r="6" fill="#16a34a" stroke="#fff" stroke-width="2"/>
+          <text [attr.x]="xirrChart!.valueX - 8" [attr.y]="xirrChart!.valueY + 4" font-size="12" font-weight="700" fill="#16a34a" text-anchor="end">{{ xirrChart!.valueLabel }}</text>
+        </svg>
+      </div>
+      <div class="xirr-chart" *ngIf="!xirrChart">
+        <div class="drill-loading">No cash-flow timeline available for this selection.</div>
+      </div>
+      <div class="footnote">
+        The steeper the early curve, the higher the XIRR vs simple-return gap — early money had more time to compound.
+      </div>
+    </div>
+    </ng-container>
+    </ng-container>
+  </section>
+</div>
+
+<!-- ══ XIRR Explainer Modal ══════════════════════════════════════════ -->
+<div class="modal-backdrop" *ngIf="xirrModalOpen" (click)="closeXirrModal()">
+  <div class="modal-box xirr-modal" (click)="$event.stopPropagation()">
+    <div class="modal-head">
+      <h3>About XIRR — Money-Weighted Return</h3>
+      <button type="button" class="modal-close" (click)="closeXirrModal()" aria-label="Close">×</button>
+    </div>
+    <div class="modal-body">
+      <p>
+        XIRR answers one question: <b>"What annual return did <i>my</i> money actually earn,
+        given <i>when</i> I invested it?"</b>
+      </p>
+      <ul>
+        <li><b>Simple return</b> treats ₹10,000 invested today the same as ₹10,000 invested 3 years ago.</li>
+        <li><b>XIRR</b> weights each cash flow by its actual time in market — money that arrived later earned less.</li>
+        <li>For SIP investors the gap is often large: a 31% simple return can be a 14% XIRR.</li>
+      </ul>
+      <div class="xirr-example">
+        <div class="ex-row"><span>Jan 2023 — invest</span><b>₹50,000</b></div>
+        <div class="ex-row"><span>Jan 2024 — invest</span><b>₹50,000</b></div>
+        <div class="ex-row"><span>Jan 2025 — value</span><b>₹1,20,000</b></div>
+        <div class="ex-result">
+          <div class="ex-row"><span>Simple return</span><span>20% (misleading)</span></div>
+          <div class="ex-row"><span>XIRR</span><span class="pos">~11% p.a. (real experience)</span></div>
+        </div>
+      </div>
+      <p class="ex-note">
+        Calculated from your Active investment orders (purchase date + amount) and current
+        portfolio value. Redemption cash flows will be included automatically once that
+        feature ships.
+      </p>
+    </div>
+  </div>
 </div>
 
 <!-- ══ Month Orders Drill-Down Modal ═════════════════════════════════ -->
