@@ -158,6 +158,19 @@
       <div class="section-head">
         <h2 class="section-title">Schemes</h2>
         <span class="section-sub">Tap a scheme to view the full transaction ledger</span>
+        <div class="sort-wrap">
+          <span class="sort-label">Sort by</span>
+          <select class="sort-select" [(ngModel)]="sortOption" aria-label="Sort schemes">
+            <option value="value-desc">Current Value: High → Low</option>
+            <option value="value-asc">Current Value: Low → High</option>
+            <option value="invested-desc">Invested: High → Low</option>
+            <option value="invested-asc">Invested: Low → High</option>
+            <option value="pnl-desc">P&amp;L: High → Low</option>
+            <option value="pnl-asc">P&amp;L: Low → High</option>
+            <option value="pct-desc">Gain %: High → Low</option>
+            <option value="name-asc">Name: A → Z</option>
+          </select>
+        </div>
       </div>
       <div class="scheme-grid">
         <div class="scheme-card" *ngFor="let s of filteredSchemes" (click)="openSchemeDetail(s)" tabindex="0" (keydown.enter)="openSchemeDetail(s)">
