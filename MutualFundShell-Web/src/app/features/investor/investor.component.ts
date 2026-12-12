@@ -122,6 +122,7 @@ export class InvestorComponent implements OnInit {
 
   // Filters
   schemeFilter = 'all';
+  sortOption = 'value-desc';
   dateFrom: string | null = null;
   dateTo: string | null = null;
 
@@ -537,8 +538,33 @@ export class InvestorComponent implements OnInit {
   }
 
   get filteredSchemes(): SchemeCardVm[] {
-    if (this.schemeFilter === 'all') return this.schemeCards;
-    return this.schemeCards.filter(c => c.schemeName === this.schemeFilter);
+    const base =
+      this.schemeFilter === 'all'
+        ? this.schemeCards
+        : this.schemeCards.filter(c => c.schemeName === this.schemeFilter);
+    return this.applySort(base);
+  }
+
+  private applySort(list: SchemeCardVm[]): SchemeCardVm[] {
+    const [key, dir] = this.sortOption.split('-');
+    const sign = dir === 'asc' ? 1 : -1;
+    const val = (c: SchemeCardVm): number | string => {
+      switch (key) {
+        case 'value': return c.currentValue;
+        case 'invested': return c.investedAmount;
+        case 'pnl': return c.gain;
+        case 'pct': return c.gainPercent;
+        default: return c.schemeName.toLowerCase();
+      }
+    };
+    return [...list].sort((a, b) => {
+      const va = val(a);
+      const vb = val(b);
+      const cmp = typeof va === 'string'
+        ? va.localeCompare(vb as string)
+        : (va as number) - (vb as number);
+      return cmp !== 0 ? cmp * sign : a.schemeName.localeCompare(b.schemeName);
+    });
   }
 
   onSchemeFilterChange(val: string): void {
