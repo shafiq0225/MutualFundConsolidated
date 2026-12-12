@@ -11,13 +11,16 @@ namespace MutualFund.Investment.API.Controllers
     public class AnalyticsController : BaseController
     {
         private readonly PortfolioAnalyticsQuery _analyticsQuery;
+        private readonly GetXirrQuery _xirrQuery;
         private readonly NavSyncCoordinator? _navSyncCoordinator;
 
         public AnalyticsController(
             PortfolioAnalyticsQuery analyticsQuery,
+            GetXirrQuery xirrQuery,
             NavSyncCoordinator? navSyncCoordinator = null)
         {
             _analyticsQuery = analyticsQuery;
+            _xirrQuery = xirrQuery;
             _navSyncCoordinator = navSyncCoordinator;
         }
 
@@ -54,6 +57,35 @@ namespace MutualFund.Investment.API.Controllers
                 return Forbid();
 
             var result = await _analyticsQuery.GetMonthOrdersAsync(year, month, schemeCode, resolvedId, altPan);
+            if (!result.IsSuccess)
+                return BadRequest(new { error = result.ErrorMessage });
+
+            return Ok(result.Data);
+        }
+
+        /// <summary>
+        /// Money-weighted (XIRR) returns — portfolio total plus per-scheme
+        /// and per-investor breakdowns. Computed from Active orders valued
+        /// at latest NAV.
+        /// </summary>
+        [HttpGet("xirr")]
+        public async Task<IActionResult> GetXirr(
+            [FromQuery] string? investorUserId = null,
+            [FromQuery] string? schemeCode = null,
+            [FromQuery] int? yearsBack = null)
+        {
+            if (_navSyncCoordinator != null)
+            {
+                await _navSyncCoordinator.WaitForSyncAsync(
+                    TimeSpan.FromSeconds(30), HttpContext.RequestAborted);
+            }
+
+            if (!TryResolveInvestorScope(investorUserId, out var resolvedId, out var altPan))
+                return Forbid();
+
+            var result = await _xirrQuery.ExecuteAsync(
+                resolvedId, altPan, schemeCode,
+                yearsBack is > 0 and <= 50 ? yearsBack : null);
             if (!result.IsSuccess)
                 return BadRequest(new { error = result.ErrorMessage });
 

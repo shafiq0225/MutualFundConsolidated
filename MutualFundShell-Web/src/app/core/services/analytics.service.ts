@@ -4,7 +4,8 @@ import { Observable } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import {
   AnalyticsHubResponseDto,
-  AnalyticsMonthOrderDto
+  AnalyticsMonthOrderDto,
+  XirrResponseDto
 } from '../models/analytics.model';
 
 @Injectable({ providedIn: 'root' })
@@ -37,5 +38,19 @@ export class AnalyticsService {
       params = params.set('investorUserId', investorUserId);
     }
     return this.http.get<AnalyticsMonthOrderDto[]>(`${this.api}/month-orders`, { params });
+  }
+
+  getXirr(
+    investorUserId?: string | null,
+    yearsBack?: number | null
+  ): Observable<XirrResponseDto> {
+    let params = new HttpParams();
+    if (investorUserId && investorUserId !== 'all' && investorUserId !== 'family') {
+      params = params.set('investorUserId', investorUserId);
+    }
+    if (yearsBack && yearsBack > 0) {
+      params = params.set('yearsBack', yearsBack.toString());
+    }
+    return this.http.get<XirrResponseDto>(`${this.api}/xirr`, { params });
   }
 }

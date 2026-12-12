@@ -44,6 +44,7 @@ namespace MutualFund.Investment.Application
 
             services.AddScoped<FamilyPortfolioQuery>();
             services.AddScoped<PortfolioAnalyticsQuery>();
+            services.AddScoped<GetXirrQuery>();
 
             return services;
         }
