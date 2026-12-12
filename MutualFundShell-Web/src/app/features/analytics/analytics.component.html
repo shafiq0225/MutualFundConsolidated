@@ -729,7 +729,7 @@
     <div class="section-toolbar">
       <div class="pill-group">
         <span class="lbl-inline">Period:</span>
-        <select class="investor-select" [(ngModel)]="xirrYearsBack" (ngModelChange)="onXirrPeriodChange()" aria-label="XIRR period">
+        <select class="xirr-period-select" [(ngModel)]="xirrYearsBack" (ngModelChange)="onXirrPeriodChange()" aria-label="XIRR period">
           <option *ngFor="let p of xirrPeriods" [ngValue]="p.value">{{ p.label }}</option>
         </select>
         <span class="hint-text">XIRR weights each investment by how long your money was actually in market</span>
