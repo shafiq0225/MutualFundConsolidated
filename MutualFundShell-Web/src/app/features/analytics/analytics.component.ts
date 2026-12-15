@@ -211,6 +211,11 @@ export class AnalyticsComponent implements OnInit {
     return p.simpleReturnPercent - p.xirrPercent;
   }
 
+  xirrGapAbs(simple: number, xirr: number | null | undefined): number | null {
+    if (xirr == null) return null;
+    return Math.abs(simple - xirr);
+  }
+
   /**
    * Builds a stepped cumulative-invested polyline from the real monthly
    * timeline returned by /api/analytics/xirr (viewBox 900x260).
@@ -236,16 +241,19 @@ export class AnalyticsComponent implements OnInit {
     const maxVal = Math.max(currentValue, lastCum, 1) * 1.15;
     const toY = (v: number) => yBase - (v / maxVal) * (yBase - yTop);
     const n = timeline.length;
-    const toX = (i: number) => x0 + (i / (n - 1)) * (x1 - x0);
+    const toX = (i: number) => (n <= 1 ? (x0 + x1) / 2 : x0 + (i / (n - 1)) * (x1 - x0));
 
     const pts = timeline.map((p, i) => ({ x: toX(i), y: toY(p.cumulativeInvested) }));
 
-    // Stepped path: horizontal to next x, then vertical to next y
-    let d = `M ${pts[0].x} ${pts[0].y}`;
+    // Stepped path: horizontal to next x, then vertical to next y (single point draws a flat step)
+    let d = n === 1
+      ? `M ${x0} ${pts[0].y} L ${pts[0].x} ${pts[0].y}`
+      : `M ${pts[0].x} ${pts[0].y}`;
     for (let i = 1; i < pts.length; i++) {
       d += ` L ${pts[i].x} ${pts[i - 1].y} L ${pts[i].x} ${pts[i].y}`;
     }
-    const area = d + ` L ${pts[n - 1].x} ${yBase} L ${pts[0].x} ${yBase} Z`;
+    const startX = n === 1 ? x0 : pts[0].x;
+    const area = d + ` L ${pts[n - 1].x} ${yBase} L ${startX} ${yBase} Z`;
 
     // Sample ~15 markers max
     const step = Math.max(1, Math.ceil(n / 15));
