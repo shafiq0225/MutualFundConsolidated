@@ -497,6 +497,13 @@ tfoot .sticky-col { background: #f8fafc; }
   position: relative;
 
   .val { color: #16a34a; font-size: 20px; }
+  .val.neg { color: #dc2626; }
+
+  &.neg-headline {
+    border-color: #dc2626;
+    background: linear-gradient(180deg, #fef2f2, #ffffff 75%);
+    .new-pill { background: #dc2626; }
+  }
 }
 
 .new-pill {
@@ -543,6 +550,7 @@ tfoot .sticky-col { background: #f8fafc; }
   font-variant-numeric: tabular-nums;
 
   &.pos-chip { background: #ecfdf3; color: #16a34a; }
+  &.neg-chip { background: #fef2f2; color: #dc2626; }
 }
 
 .compare-note {

@@ -2,6 +2,7 @@ using Dapper;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using MutualFund.Investment.Application.Analytics.Dtos;
+using MutualFund.Investment.Application.Portfolio.Dtos;
 using MutualFund.Investment.Domain.Common;
 using MutualFund.Investment.Domain.Interfaces;
 using MySqlConnector;
@@ -66,8 +67,10 @@ namespace MutualFund.Investment.Application.Analytics.Queries
                            COALESCE(InvestorName, '') AS InvestorName,
                            SchemeCode,
                            COALESCE(SchemeName, SchemeCode) AS SchemeName,
+                           COALESCE(FolioNumber, '') AS FolioNumber,
                            OrderDate,
                            InvestedAmount,
+                           COALESCE(PurchaseNAV, 0) AS PurchaseNAV,
                            COALESCE(UnitsAllotted, 0) AS UnitsAllotted
                     FROM investmentorders
                     WHERE Status = 'Active'
@@ -94,13 +97,10 @@ namespace MutualFund.Investment.Application.Analytics.Queries
                     .ToList();
                 var navMap = await _navRateService.GetLatestNavAsync(schemeCodes);
 
-                // Terminal value per order = units × latest NAV (fallback: invested)
+                // Resolve latest NAV per scheme so folio-level valuation matches Portfolio & Head-to-Head.
                 foreach (var o in orders)
                 {
-                    var nav = navMap.TryGetValue(o.SchemeCode, out var n) ? n : 0m;
-                    o.CurrentValue = o.UnitsAllotted > 0 && nav > 0
-                        ? Math.Round(o.UnitsAllotted * nav, 2)
-                        : o.InvestedAmount;
+                    o.CurrentNav = navMap.TryGetValue(o.SchemeCode, out var n) ? n : 0m;
                 }
 
                 var valuationDate = istToday;
@@ -164,7 +164,16 @@ namespace MutualFund.Investment.Application.Analytics.Queries
             DateTime valuationDate)
         {
             var invested = orders.Sum(o => o.InvestedAmount);
-            var currentValue = orders.Sum(o => o.CurrentValue);
+            var currentValue = PortfolioMapper.CalculateAggregateCurrentValue(
+                orders.Select(o => new PortfolioMapper.ValuationItem(
+                    o.InvestorUserId,
+                    o.SchemeCode,
+                    o.FolioNumber,
+                    o.UnitsAllotted,
+                    o.PurchaseNAV,
+                    o.InvestedAmount,
+                    o.CurrentNav,
+                    o.InvestedAmount)));
 
             var flows = orders
                 .Select(o => (o.OrderDate.Date, Amount: -o.InvestedAmount))
@@ -216,10 +225,12 @@ namespace MutualFund.Investment.Application.Analytics.Queries
             public string InvestorName { get; set; } = string.Empty;
             public string SchemeCode { get; set; } = string.Empty;
             public string SchemeName { get; set; } = string.Empty;
+            public string FolioNumber { get; set; } = string.Empty;
             public DateTime OrderDate { get; set; }
             public decimal InvestedAmount { get; set; }
+            public decimal PurchaseNAV { get; set; }
             public decimal UnitsAllotted { get; set; }
-            public decimal CurrentValue { get; set; }
+            public decimal CurrentNav { get; set; }
         }
     }
 }

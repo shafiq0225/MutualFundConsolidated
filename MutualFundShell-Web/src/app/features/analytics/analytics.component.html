@@ -762,7 +762,7 @@
       <div class="kpi-strip xirr-strip">
         <div class="kpi-box">
           <div class="lbl">Total Invested</div>
-          <div class="val mono">₹{{ xirrData.portfolio.totalInvested | number:'1.0-0' }}</div>
+          <div class="val mono">₹{{ xirrData.portfolio.totalInvested | number:'1.2-2' }}</div>
           <div class="sub-muted">{{ xirrData.portfolio.orderCount }} orders</div>
         </div>
         <div class="kpi-box">
@@ -770,9 +770,11 @@
           <div class="val mono">₹{{ xirrData.portfolio.currentValue | number:'1.2-2' }}</div>
           <div class="sub-muted">as of {{ xirrData.portfolio.valuationDate | date:'dd MMM yyyy' }}</div>
         </div>
-        <div class="kpi-box xirr-headline">
+        <div class="kpi-box xirr-headline" [class.neg-headline]="(xirrData.portfolio.xirrPercent ?? 0) < 0">
           <div class="lbl">XIRR (p.a.) <span class="new-pill">NEW</span></div>
-          <div class="val mono pos" *ngIf="xirrData.portfolio.xirrPercent != null">
+          <div class="val mono" *ngIf="xirrData.portfolio.xirrPercent != null"
+               [class.pos]="xirrData.portfolio.xirrPercent >= 0"
+               [class.neg]="xirrData.portfolio.xirrPercent < 0">
             {{ xirrData.portfolio.xirrPercent | number:'1.1-1' }}%
           </div>
           <div class="val mono muted" *ngIf="xirrData.portfolio.xirrPercent == null">—</div>
@@ -788,9 +790,13 @@
         <span class="compare-chip">{{ xirrData.portfolio.simpleReturnPercent | number:'1.1-1' }}%</span>
         <i class="fas fa-arrow-right compare-arrow"></i>
         <span class="compare-lbl">XIRR</span>
-        <span class="compare-chip pos-chip">{{ xirrData.portfolio.xirrPercent | number:'1.1-1' }}% p.a.</span>
+        <span class="compare-chip"
+              [class.pos-chip]="xirrData.portfolio.xirrPercent >= 0"
+              [class.neg-chip]="xirrData.portfolio.xirrPercent < 0">{{ xirrData.portfolio.xirrPercent | number:'1.1-1' }}% p.a.</span>
         <span class="compare-note" *ngIf="xirrGap !== null">
-          {{ xirrGap >= 0 ? '▼' : '▲' }} {{ xirrGap | number:'1.1-1' }} pts vs simple —
+          <span [class.pos]="xirrGap < 0" [class.neg]="xirrGap > 0">
+            {{ xirrGap > 0 ? '▼' : '▲' }} {{ xirrGapAbs(xirrData.portfolio.simpleReturnPercent, xirrData.portfolio.xirrPercent) | number:'1.1-1' }} pts
+          </span> vs simple —
           <a class="info-link" (click)="openXirrModal()">ⓘ How XIRR works</a>
         </span>
         <span class="compare-note" *ngIf="xirrGap === null">
@@ -831,7 +837,7 @@
               <td class="right mono muted">
                 <ng-container *ngIf="s.xirrPercent != null">
                   <span [class.pos]="(s.simpleReturnPercent - s.xirrPercent) < 0" [class.neg]="(s.simpleReturnPercent - s.xirrPercent) > 0">
-                    {{ (s.simpleReturnPercent - s.xirrPercent) > 0 ? '▼' : '▲' }} {{ (s.simpleReturnPercent - s.xirrPercent) | number:'1.1-1' }} pts
+                    {{ (s.simpleReturnPercent - s.xirrPercent) > 0 ? '▼' : '▲' }} {{ xirrGapAbs(s.simpleReturnPercent, s.xirrPercent) | number:'1.1-1' }} pts
                   </span>
                 </ng-container>
                 <span *ngIf="s.xirrPercent == null">—</span>
@@ -844,13 +850,19 @@
               <td>PORTFOLIO TOTAL</td>
               <td class="right mono">₹{{ xirrData.portfolio.totalInvested | number:'1.2-2' }}</td>
               <td class="right mono">₹{{ xirrData.portfolio.currentValue | number:'1.2-2' }}</td>
-              <td class="right mono pos">
+              <td class="right mono"
+                  [class.pos]="(xirrData.portfolio.xirrPercent ?? 0) >= 0"
+                  [class.neg]="(xirrData.portfolio.xirrPercent ?? 0) < 0">
                 <ng-container *ngIf="xirrData.portfolio.xirrPercent != null">{{ xirrData.portfolio.xirrPercent | number:'1.1-1' }}%</ng-container>
                 <ng-container *ngIf="xirrData.portfolio.xirrPercent == null">—</ng-container>
               </td>
               <td class="right mono">{{ xirrData.portfolio.simpleReturnPercent | number:'1.1-1' }}%</td>
               <td class="right mono">
-                <ng-container *ngIf="xirrGap !== null">{{ xirrGap >= 0 ? '▼' : '▲' }} {{ xirrGap | number:'1.1-1' }} pts</ng-container>
+                <ng-container *ngIf="xirrGap !== null">
+                  <span [class.pos]="xirrGap < 0" [class.neg]="xirrGap > 0">
+                    {{ xirrGap > 0 ? '▼' : '▲' }} {{ xirrGapAbs(xirrData.portfolio.simpleReturnPercent, xirrData.portfolio.xirrPercent) | number:'1.1-1' }} pts
+                  </span>
+                </ng-container>
                 <ng-container *ngIf="xirrGap === null">—</ng-container>
               </td>
               <td class="right mono">{{ xirrData.portfolio.orderCount }} orders</td>
@@ -886,7 +898,9 @@
               <td class="scheme-col">{{ inv.investorName }}</td>
               <td class="right mono">₹{{ inv.invested | number:'1.2-2' }}</td>
               <td class="right mono">₹{{ inv.currentValue | number:'1.2-2' }}</td>
-              <td class="right mono bold pos">
+              <td class="right mono bold"
+                  [class.pos]="(inv.xirrPercent ?? 0) >= 0"
+                  [class.neg]="(inv.xirrPercent ?? 0) < 0">
                 <ng-container *ngIf="inv.xirrPercent != null">{{ inv.xirrPercent | number:'1.1-1' }}%</ng-container>
                 <ng-container *ngIf="inv.xirrPercent == null">—</ng-container>
               </td>
@@ -915,11 +929,11 @@
         <div class="m-grid">
           <div class="m-kv">
             <span>Invested</span>
-            <strong class="mono">₹{{ s.invested | number:'1.0-0' }}</strong>
+            <strong class="mono">₹{{ s.invested | number:'1.2-2' }}</strong>
           </div>
           <div class="m-kv">
             <span>Value</span>
-            <strong class="mono">₹{{ s.currentValue | number:'1.0-0' }}</strong>
+            <strong class="mono">₹{{ s.currentValue | number:'1.2-2' }}</strong>
           </div>
           <div class="m-kv">
             <span>Simple Return</span>
@@ -938,12 +952,12 @@
             Portfolio Total — XIRR
             <ng-container *ngIf="xirrData.portfolio.xirrPercent != null">{{ xirrData.portfolio.xirrPercent | number:'1.1-1' }}% p.a.</ng-container>
           </div>
-          <div class="m-badge-val mono">₹{{ xirrData.portfolio.currentValue | number:'1.0-0' }}</div>
+          <div class="m-badge-val mono">₹{{ xirrData.portfolio.currentValue | number:'1.2-2' }}</div>
         </div>
         <div class="m-grid">
           <div class="m-kv">
             <span>Invested</span>
-            <strong class="mono">₹{{ xirrData.portfolio.totalInvested | number:'1.0-0' }}</strong>
+            <strong class="mono">₹{{ xirrData.portfolio.totalInvested | number:'1.2-2' }}</strong>
           </div>
           <div class="m-kv">
             <span>Simple Return</span>
