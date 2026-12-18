@@ -418,8 +418,8 @@ table.ledger tbody td:first-child, table.ledger tbody td:nth-child(2) {
 }
 table.ledger tbody tr:nth-child(even) { background: #FCFAF3; }
 table.ledger tbody tr:hover { background: var(--gain-soft); }
-td.gain-text { color: var(--gain); font-weight: 600; }
-td.loss-text { color: var(--loss); font-weight: 600; }
+.gain-text { color: var(--gain); font-weight: 600; }
+.loss-text { color: var(--loss); font-weight: 600; }
 tfoot td {
   padding: 13px 14px; font-family: 'IBM Plex Mono', monospace; font-weight: 700;
   background: #F1ECDD; border-top: 2px solid var(--ink); text-align: right;
@@ -485,6 +485,9 @@ tfoot td:first-child { text-align: left; font-family: 'Fraunces', serif; font-we
     font-size: 13.5px;
     font-weight: 600;
     color: var(--ink);
+
+    &.gain-text { color: var(--gain); }
+    &.loss-text { color: var(--loss); }
   }
 }
 
@@ -571,6 +574,9 @@ tfoot td:first-child { text-align: left; font-family: 'Fraunces', serif; font-we
         font-size: 14px;
         font-weight: 700;
         color: var(--ink);
+
+        &.gain-text { color: var(--gain); }
+        &.loss-text { color: var(--loss); }
       }
     }
   }
