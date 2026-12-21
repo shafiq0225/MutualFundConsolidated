@@ -62,6 +62,7 @@ builder.Services.AddScoped<MutualFund.ConsolidatedAPI.Modules.Messaging.Tools.Me
 // ── Background Workers ─────────────────────────────────────────────
 builder.Services.AddSingleton<MutualFundNav.API.Services.NavSyncCoordinator>();
 builder.Services.AddHostedService<NavDownloadWorker>();
+builder.Services.AddHostedService<HistoricalNavBackfillWorker>();
 builder.Services.AddHostedService<MutualFund.ConsolidatedAPI.Modules.Messaging.Workers.DailyDigestWorker>();
 
 // ── JWT Authentication ────────────────────────────────────────────

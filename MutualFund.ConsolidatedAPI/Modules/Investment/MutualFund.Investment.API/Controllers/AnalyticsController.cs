@@ -91,34 +91,5 @@ namespace MutualFund.Investment.API.Controllers
 
             return Ok(result.Data);
         }
-
-        private bool TryResolveInvestorScope(
-            string? requestedId,
-            out string? resolvedId,
-            out string altPan)
-        {
-            var currentPan = User.FindFirstValue("panNumber") ?? string.Empty;
-            resolvedId = requestedId;
-
-            // Only Admin and Employee (with CanViewInvestorPage) can view arbitrary investors;
-            // Investor ("User") accounts are always scoped to their own UserId / PAN.
-            if (!IsAdmin && !IsEmployee)
-            {
-                if (!string.IsNullOrWhiteSpace(requestedId)
-                    && !string.Equals(requestedId, "all", StringComparison.OrdinalIgnoreCase)
-                    && !string.Equals(requestedId, "family", StringComparison.OrdinalIgnoreCase)
-                    && requestedId != CurrentUserId
-                    && (string.IsNullOrEmpty(currentPan) || requestedId != currentPan))
-                {
-                    altPan = string.Empty;
-                    return false;
-                }
-
-                resolvedId = CurrentUserId;
-            }
-
-            altPan = (resolvedId == CurrentUserId) ? currentPan : string.Empty;
-            return true;
-        }
     }
 }

@@ -187,6 +187,37 @@ namespace MutualFundNav.API.Controllers
             return startDate.Date;
         }
 
+        /// <summary>
+        /// Backfills missing historical NAV rows from api.mfapi.in into detailedschemes
+        /// for all approved enrolled schemes starting from their earliest order date.
+        /// </summary>
+        [HttpPost("backfill-history")]
+        [Microsoft.AspNetCore.Authorization.Authorize(Roles = "Admin")]
+        [ProducesResponseType(StatusCodes.Status200OK)]
+        [ProducesResponseType(StatusCodes.Status400BadRequest)]
+        public async Task<IActionResult> BackfillHistory(
+            [FromServices] BackfillHistoricalNavCommand backfillCommand,
+            CancellationToken ct = default)
+        {
+            var startedAt = DateTime.UtcNow;
+            var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+
+            var result = await backfillCommand.ExecuteAsync(ct);
+
+            stopwatch.Stop();
+            await PersistJobLogAsync(
+                "NavController.BackfillHistory",
+                startedAt,
+                stopwatch.Elapsed,
+                result.IsSuccess,
+                result.IsSuccess ? null : result.ErrorMessage,
+                result.IsSuccess ? result.Data?.Message : result.ErrorMessage);
+
+            return result.IsSuccess
+                ? Ok(result.Data)
+                : BadRequest(new { error = result.ErrorMessage });
+        }
+
         /// <summary>Returns the latest NAV date stored in the database.</summary>
         [HttpGet("latest")]
         [ProducesResponseType(StatusCodes.Status200OK)]

@@ -83,3 +83,24 @@ export interface MemberHoldingsDto {
   isGain: boolean;
   holdings: HoldingCardDto[];
 }
+
+export interface PortfolioHistoryPointDto {
+  date: string;
+  invested: number;
+  currentValue: number;
+  profitLoss: number;
+  returnPercent: number;
+}
+
+export interface PortfolioHistoryResponseDto {
+  startDate?: string | null;
+  endDate?: string | null;
+  latestInvested: number;
+  latestCurrentValue: number;
+  latestProfitLoss: number;
+  latestReturnPercent: number;
+  isLatestProfit: boolean;
+  hasCompleteNavHistory: boolean;
+  pointCount: number;
+  points: PortfolioHistoryPointDto[];
+}
