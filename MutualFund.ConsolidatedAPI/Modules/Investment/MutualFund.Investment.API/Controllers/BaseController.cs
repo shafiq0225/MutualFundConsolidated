@@ -27,5 +27,32 @@ namespace MutualFund.Investment.API.Controllers
 
         protected bool CanViewAllPortfolioData =>
             IsAdmin || IsEmployee || User.HasClaim("permissions", "investor.view");
+
+        protected bool TryResolveInvestorScope(
+            string? requestedId,
+            out string? resolvedId,
+            out string altPan)
+        {
+            var currentPan = User.FindFirstValue("panNumber") ?? string.Empty;
+            resolvedId = requestedId;
+
+            if (!IsAdmin && !IsEmployee)
+            {
+                if (!string.IsNullOrWhiteSpace(requestedId)
+                    && !string.Equals(requestedId, "all", StringComparison.OrdinalIgnoreCase)
+                    && !string.Equals(requestedId, "family", StringComparison.OrdinalIgnoreCase)
+                    && requestedId != CurrentUserId
+                    && (string.IsNullOrEmpty(currentPan) || requestedId != currentPan))
+                {
+                    altPan = string.Empty;
+                    return false;
+                }
+
+                resolvedId = CurrentUserId;
+            }
+
+            altPan = (resolvedId == CurrentUserId) ? currentPan : string.Empty;
+            return true;
+        }
     }
 }

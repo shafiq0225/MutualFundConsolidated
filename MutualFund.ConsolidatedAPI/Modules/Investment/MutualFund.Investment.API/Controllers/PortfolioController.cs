@@ -18,6 +18,7 @@ namespace MutualFund.Investment.API.Controllers
         private readonly NavSyncCoordinator? _navSyncCoordinator;
         private readonly IDateHelper? _dateHelper;
         private readonly InvestmentUnitOfWork? _uow;
+        private readonly GetPortfolioHistoryQuery? _getPortfolioHistory;
 
         public PortfolioController(
             GetPortfolioQuery getPortfolio,
@@ -26,7 +27,8 @@ namespace MutualFund.Investment.API.Controllers
             ILogger<PortfolioController> logger,
             NavSyncCoordinator? navSyncCoordinator = null,
             IDateHelper? dateHelper = null,
-            InvestmentUnitOfWork? uow = null)
+            InvestmentUnitOfWork? uow = null,
+            GetPortfolioHistoryQuery? getPortfolioHistory = null)
         {
             _getPortfolio = getPortfolio;
             _getFamilyPortfolio = getFamilyPortfolio;
@@ -35,6 +37,7 @@ namespace MutualFund.Investment.API.Controllers
             _navSyncCoordinator = navSyncCoordinator;
             _dateHelper = dateHelper;
             _uow = uow;
+            _getPortfolioHistory = getPortfolioHistory;
         }
 
         // ── GET /api/portfolio/me ──────────────────────────────────
@@ -194,6 +197,44 @@ namespace MutualFund.Investment.API.Controllers
             {
                 return TimeZoneInfo.FindSystemTimeZoneById("Asia/Kolkata");
             }
+        }
+        /// <summary>
+        /// Daily time-series comparing cumulative Invested vs Current Market Value
+        /// for the Portfolio Analyse view (MF Portfolio analysis chart).
+        /// </summary>
+        [HttpGet("history")]
+        [Authorize(Policy = "CanViewInvestorPage")]
+        [ProducesResponseType(typeof(MutualFund.Investment.Application.Portfolio.Dtos.PortfolioHistoryResponseDto), StatusCodes.Status200OK)]
+        [ProducesResponseType(StatusCodes.Status403Forbidden)]
+        public async Task<IActionResult> GetPortfolioHistory(
+            [FromQuery] string? investorUserId = null,
+            [FromQuery] string? schemeCode = null,
+            [FromQuery] DateTime? fromDate = null,
+            [FromQuery] DateTime? toDate = null,
+            CancellationToken ct = default)
+        {
+            if (_navSyncCoordinator != null)
+            {
+                await _navSyncCoordinator.WaitForSyncAsync(TimeSpan.FromSeconds(15), ct);
+            }
+
+            if (!TryResolveInvestorScope(investorUserId, out var resolvedId, out var altPan))
+            {
+                return Forbid();
+            }
+
+            if (_getPortfolioHistory == null)
+            {
+                return StatusCode(StatusCodes.Status500InternalServerError,
+                    new { message = "Portfolio history query unavailable." });
+            }
+
+            var result = await _getPortfolioHistory.ExecuteAsync(
+                resolvedId, altPan, schemeCode, fromDate, toDate, ct);
+
+            return result.IsSuccess
+                ? Ok(result.Data)
+                : BadRequest(new { message = result.ErrorMessage });
         }
     }
 }

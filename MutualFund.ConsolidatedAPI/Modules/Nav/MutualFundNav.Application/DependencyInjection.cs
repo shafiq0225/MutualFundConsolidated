@@ -9,6 +9,7 @@ namespace MutualFundNav.Application
         {
             services.AddScoped<DownloadAndStoreNavCommand>();
             services.AddScoped<UpsertNavCommand>();
+            services.AddScoped<BackfillHistoricalNavCommand>();
             return services;
         }
     }

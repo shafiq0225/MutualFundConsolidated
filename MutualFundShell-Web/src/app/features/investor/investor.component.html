@@ -50,9 +50,9 @@
       <div>
         <div class="filter-label">Order Date Range</div>
         <div class="date-range-wrap">
-          <input type="date" class="date-filter" [ngModel]="dateFrom" (ngModelChange)="dateFrom = $event">
+          <input type="date" class="date-filter" [ngModel]="dateFrom" (ngModelChange)="dateFrom = $event; onAnalyseFiltersChanged()">
           <span class="date-range-sep">to</span>
-          <input type="date" class="date-filter" [ngModel]="dateTo" (ngModelChange)="dateTo = $event">
+          <input type="date" class="date-filter" [ngModel]="dateTo" (ngModelChange)="dateTo = $event; onAnalyseFiltersChanged()">
           <button type="button" class="date-range-clear" (click)="clearDateRange()">Clear</button>
         </div>
       </div>
@@ -60,6 +60,20 @@
         <div class="filter-label">Job Snapshot</div>
         <button type="button" class="snapshot-btn" (click)="triggerSnapshot()" [disabled]="isTriggeringSnapshot">
           {{ isTriggeringSnapshot ? 'Running…' : '↻ Run Snapshot' }}
+        </button>
+      </div>
+      <div>
+        <div class="filter-label">Portfolio Analysis</div>
+        <button
+          type="button"
+          class="analyse-btn"
+          [class.active]="showAnalyseView"
+          (click)="toggleAnalyseView()">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+            <path d="M3 3v18h18" stroke-linecap="round"/>
+            <path d="M7 15l4-4 3 3 6-7" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          <span>{{ showAnalyseView ? 'Close Analyse' : 'Analyse' }}</span>
         </button>
       </div>
     </div>
@@ -98,8 +112,122 @@
 
 <div class="wrap" *ngIf="!loading && overview">
 
+  <!-- ===================== ANALYSE VIEW ===================== -->
+  <div class="analyse-view" *ngIf="showAnalyseView">
+    <div class="analyse-topbar">
+      <button type="button" class="back-btn" (click)="closeAnalyseView()">
+        ← Back to portfolio
+      </button>
+      <div class="analyse-scope-pill">
+        Scope: <strong>{{ analyseScopeLabel }}</strong>
+      </div>
+    </div>
+
+    <section class="analyse-section">
+      <div class="analyse-section-head">
+        <div>
+          <h2 class="analyse-heading">MF Portfolio analysis</h2>
+          <p class="analyse-sub">Historical Current Value vs Cumulative Invested Capital (hover or slide to inspect any date)</p>
+        </div>
+        <span class="analyse-badge" *ngIf="activeHistoryPoint && !analyseLoading">
+          {{ visibleHistoryPoints.length }} trading days
+        </span>
+      </div>
+
+      <div class="analyse-card">
+        <div class="analyse-state" *ngIf="analyseLoading">
+          <div class="analyse-spinner"></div>
+          <span>Loading portfolio value trajectory…</span>
+        </div>
+
+        <div class="analyse-state analyse-error" *ngIf="!analyseLoading && analyseError">
+          <span>{{ analyseError }}</span>
+          <button type="button" class="analyse-retry-btn" (click)="loadPortfolioHistory()">Retry</button>
+        </div>
+
+        <div class="analyse-state" *ngIf="!analyseLoading && !analyseError && visibleHistoryPoints.length === 0">
+          <span>No portfolio history matches the active Member, Scheme, or Order Date Range filter.</span>
+        </div>
+
+        <ng-container *ngIf="!analyseLoading && !analyseError && visibleHistoryPoints.length > 0 && activeHistoryPoint as pt">
+          <div class="analyse-kpis">
+            <div>
+              <div class="analyse-kpi-label">
+                <span>Current</span>
+                <span class="swatch swatch-current"></span>
+              </div>
+              <div class="analyse-kpi-value">{{ formatRupeeWhole(pt.currentValue) }}</div>
+            </div>
+
+            <div class="analyse-kpi-right">
+              <div class="analyse-kpi-label analyse-kpi-label-right">
+                <span class="swatch swatch-invested"></span>
+                <span>Invested</span>
+              </div>
+              <div class="analyse-kpi-value">{{ formatRupeeWhole(pt.invested) }}</div>
+            </div>
+          </div>
+
+          <div class="analyse-chart-stage">
+            <div
+              class="analyse-floating-callout"
+              [style.left.%]="historyChart.calloutLeftPct">
+              <span class="callout-gain" [class.gain]="pt.profitLoss >= 0" [class.loss]="pt.profitLoss < 0">
+                {{ formatSignedRupeePnl(pt.profitLoss, pt.returnPercent) }}
+              </span>
+              <span class="callout-date">on {{ formatShortDateLabel(pt.date) }}</span>
+            </div>
+
+            <div class="analyse-mobile-callout">
+              <span class="callout-date">on {{ formatShortDateLabel(pt.date) }}</span>
+              <span class="callout-gain" [class.gain]="pt.profitLoss >= 0" [class.loss]="pt.profitLoss < 0">
+                {{ formatSignedRupeePnl(pt.profitLoss, pt.returnPercent) }}
+              </span>
+            </div>
+
+            <svg
+              #historySvg
+              viewBox="0 0 860 280"
+              class="analyse-svg"
+              (mousemove)="onHistoryMouseMove($event, historySvg)"
+              (touchstart)="onHistoryTouchMove($event, historySvg)"
+              (touchmove)="onHistoryTouchMove($event, historySvg)"
+              (mouseleave)="onHistoryPointerLeave()">
+              <line x1="16" y1="242" x2="844" y2="242" stroke="#EAE3D5" stroke-width="1" />
+              <line x1="16" y1="140" x2="844" y2="140" stroke="#F4EFE4" stroke-width="1" stroke-dasharray="3 4" />
+              <line x1="16" y1="42" x2="844" y2="42" stroke="#F4EFE4" stroke-width="1" stroke-dasharray="3 4" />
+
+              <path *ngIf="historyChart.currentAreaPath" [attr.d]="historyChart.currentAreaPath" fill="rgba(92, 110, 168, 0.09)" />
+              <path *ngIf="historyChart.investedPath" [attr.d]="historyChart.investedPath" fill="none" stroke="#9A9486" stroke-width="2" stroke-dasharray="4 3" />
+              <path *ngIf="historyChart.currentPath" [attr.d]="historyChart.currentPath" fill="none" stroke="#5C6EA8" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" />
+
+              <line [attr.x1]="historyChart.crosshairX" y1="20" [attr.x2]="historyChart.crosshairX" y2="242" stroke="#C8C0AF" stroke-width="1.2" />
+              <circle [attr.cx]="historyChart.crosshairX" [attr.cy]="historyChart.dotInvestedY" r="4" fill="#9A9486" stroke="#FFFFFF" stroke-width="1.5" />
+              <circle [attr.cx]="historyChart.crosshairX" [attr.cy]="historyChart.dotCurrentY" r="4.8" fill="#5C6EA8" stroke="#FFFFFF" stroke-width="1.5" />
+
+              <text *ngIf="historyChart.axisStartLabel" x="16" y="266" fill="#6B6455" font-size="12" class="analyse-svg-axis">{{ historyChart.axisStartLabel }}</text>
+              <text *ngIf="historyChart.axisMidLabel" x="430" y="266" text-anchor="middle" fill="#6B6455" font-size="12" class="analyse-svg-axis">{{ historyChart.axisMidLabel }}</text>
+              <text *ngIf="historyChart.axisEndLabel" x="844" y="266" text-anchor="end" fill="#6B6455" font-size="12" class="analyse-svg-axis">{{ historyChart.axisEndLabel }}</text>
+            </svg>
+          </div>
+
+          <div class="analyse-ranges">
+            <button
+              type="button"
+              *ngFor="let r of analyseRanges"
+              class="analyse-range-pill"
+              [class.active]="selectedAnalyseRange === r"
+              (click)="setAnalyseRange(r)">
+              {{ r }}
+            </button>
+          </div>
+        </ng-container>
+      </div>
+    </section>
+  </div>
+
   <!-- ===================== DASHBOARD VIEW ===================== -->
-  <div class="dashboard-view" [class.hidden]="showDetailView">
+  <div class="dashboard-view" [class.hidden]="showDetailView || showAnalyseView">
 
     <div class="section">
       <div class="section-head">

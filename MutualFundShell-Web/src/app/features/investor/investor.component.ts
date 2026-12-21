@@ -13,7 +13,9 @@ import {
   FamilyOverviewDto,
   MemberSummaryDto,
   HoldingCardDto,
-  QuickReturnDto
+  QuickReturnDto,
+  PortfolioHistoryPointDto,
+  PortfolioHistoryResponseDto
 } from '../../core/models/family-portfolio.model';
 import { HoldingDto } from '../../core/models/holding.model';
 import { AuthFamilyMemberDto } from '../../core/models/auth-family.model';
@@ -93,7 +95,7 @@ type OwnedHoldingCard = HoldingCardDto & {
   standalone: true,
   imports: [CommonModule, FormsModule, LoadingSpinnerComponent],
   templateUrl: './investor.component.html',
-  styleUrls: ['./investor.component.scss']
+  styleUrls: ['./investor.component.scss', './investor-analyse.scss']
 })
 export class InvestorComponent implements OnInit {
   loading = true;
@@ -104,7 +106,17 @@ export class InvestorComponent implements OnInit {
   allCards: OwnedHoldingCard[] = [];
 
   periods = PERIODS;
-  selectedUserId = 'family'; // 'family' = aggregate view, else a userId
+  private _selectedUserId = 'family'; // 'family' = aggregate view, else a userId
+  get selectedUserId(): string {
+    return this._selectedUserId;
+  }
+  set selectedUserId(val: string) {
+    const changed = this._selectedUserId !== val;
+    this._selectedUserId = val;
+    if (changed && this.showAnalyseView) {
+      this.loadPortfolioHistory();
+    }
+  }
 
   // Cover donuts
   coverReturns: PeriodDonut | null = null;
@@ -128,6 +140,32 @@ export class InvestorComponent implements OnInit {
 
   // View state
   showDetailView = false;
+  showAnalyseView = false;
+
+  // Portfolio analysis (feature #1: MF Portfolio analysis)
+  readonly analyseRanges: ReadonlyArray<'1M' | '3M' | '6M' | '1Y' | 'All'> = ['1M', '3M', '6M', '1Y', 'All'];
+  analyseLoading = false;
+  analyseError: string | null = null;
+  selectedAnalyseRange: '1M' | '3M' | '6M' | '1Y' | 'All' = 'All';
+  hasCompleteNavHistory = true;
+  visibleHistoryPoints: PortfolioHistoryPointDto[] = [];
+  activeHistoryPoint: PortfolioHistoryPointDto | null = null;
+  historyChart = {
+    currentPath: '',
+    currentAreaPath: '',
+    investedPath: '',
+    crosshairX: 430,
+    dotCurrentY: 140,
+    dotInvestedY: 140,
+    calloutLeftPct: 50,
+    axisStartLabel: '',
+    axisMidLabel: '',
+    axisEndLabel: ''
+  };
+  private fullHistoryPoints: PortfolioHistoryPointDto[] = [];
+  private historyMinV = 0;
+  private historyRangeV = 1;
+  private historyLoadSeq = 0;
 
   // Instant hover tooltip state
   activeTooltip: { label: string; value: string; color: string; x: number; y: number } | null = null;
@@ -569,6 +607,9 @@ export class InvestorComponent implements OnInit {
 
   onSchemeFilterChange(val: string): void {
     this.schemeFilter = val;
+    if (this.showAnalyseView) {
+      this.loadPortfolioHistory();
+    }
     if (this.showDetailView) {
       if (val === 'all') {
         this.closeSchemeDetail();
@@ -583,6 +624,7 @@ export class InvestorComponent implements OnInit {
 
   // ── Scheme card → detail ledger drill-down ────────────────────
   openSchemeDetail(scheme: SchemeCardVm): void {
+    this.showAnalyseView = false;
     this.selectedScheme = scheme;
     this.showDetailView = true;
 
@@ -710,6 +752,278 @@ export class InvestorComponent implements OnInit {
   clearDateRange(): void {
     this.dateFrom = null;
     this.dateTo = null;
+    if (this.showAnalyseView) {
+      this.loadPortfolioHistory();
+    }
+  }
+
+  // ── Portfolio Analyse View (MF Portfolio analysis) ─────────────
+  get analyseScopeLabel(): string {
+    const memberLabel = this.selectedUserId === 'family'
+      ? 'All Members'
+      : (this.overview?.members?.find(m => m.investorUserId === this.selectedUserId)?.investorName ?? this.selectedUserId);
+    const schemeLabel = this.schemeFilter === 'all' ? 'All Schemes' : this.schemeFilter;
+    const rangeParts: string[] = [];
+    if (this.dateFrom) rangeParts.push(`from ${this.dateFrom}`);
+    if (this.dateTo) rangeParts.push(`to ${this.dateTo}`);
+    return rangeParts.length > 0
+      ? `${memberLabel} • ${schemeLabel} (${rangeParts.join(' ')})`
+      : `${memberLabel} • ${schemeLabel}`;
+  }
+
+  toggleAnalyseView(): void {
+    if (this.showAnalyseView) {
+      this.closeAnalyseView();
+      return;
+    }
+    this.showDetailView = false;
+    this.selectedScheme = null;
+    this.ledgerRows = [];
+    this.showAnalyseView = true;
+    this.loadPortfolioHistory();
+    setTimeout(() => {
+      const wrap = document.querySelector('.wrap');
+      if (wrap) {
+        wrap.scrollIntoView({ block: 'start', behavior: 'smooth' });
+      }
+    }, 40);
+  }
+
+  closeAnalyseView(): void {
+    this.showAnalyseView = false;
+  }
+
+  onAnalyseFiltersChanged(): void {
+    if (this.showAnalyseView) {
+      this.loadPortfolioHistory();
+    }
+  }
+
+  loadPortfolioHistory(): void {
+    const selectedSchemeCode =
+      this.schemeFilter !== 'all'
+        ? (this.schemeCards.find(c => c.schemeName === this.schemeFilter)?.schemeCode ?? null)
+        : null;
+
+    const reqId = ++this.historyLoadSeq;
+    this.analyseLoading = true;
+    this.analyseError = null;
+
+    this.familyService
+      .getPortfolioHistory({
+        investorUserId: this.selectedUserId,
+        schemeCode: selectedSchemeCode,
+        fromDate: this.dateFrom,
+        toDate: this.dateTo
+      })
+      .subscribe({
+        next: (res: PortfolioHistoryResponseDto) => {
+          if (reqId !== this.historyLoadSeq) return;
+          this.analyseLoading = false;
+          this.fullHistoryPoints = res?.points ?? [];
+          this.hasCompleteNavHistory = res?.hasCompleteNavHistory ?? true;
+          this.applyAnalyseRange();
+        },
+        error: () => {
+          if (reqId !== this.historyLoadSeq) return;
+          this.analyseLoading = false;
+          this.analyseError = 'Failed to load portfolio history chart.';
+          this.fullHistoryPoints = [];
+          this.visibleHistoryPoints = [];
+          this.activeHistoryPoint = null;
+        }
+      });
+  }
+
+  setAnalyseRange(range: '1M' | '3M' | '6M' | '1Y' | 'All'): void {
+    this.selectedAnalyseRange = range;
+    this.applyAnalyseRange();
+  }
+
+  private applyAnalyseRange(): void {
+    const all = this.fullHistoryPoints;
+    if (!all.length) {
+      this.visibleHistoryPoints = [];
+      this.activeHistoryPoint = null;
+      return;
+    }
+
+    let filtered = all;
+    if (this.selectedAnalyseRange !== 'All') {
+      const endDate = this.parseYmd(all[all.length - 1].date);
+      const monthsBack =
+        this.selectedAnalyseRange === '1M' ? 1
+          : this.selectedAnalyseRange === '3M' ? 3
+            : this.selectedAnalyseRange === '6M' ? 6
+              : 12;
+      const cutoff = this.subtractMonthsClamped(endDate, monthsBack);
+      const sliced = all.filter(pt => this.parseYmd(pt.date) >= cutoff);
+      filtered = sliced.length > 0 ? sliced : [all[all.length - 1]];
+    }
+
+    this.visibleHistoryPoints = filtered;
+    this.buildHistoryGeometry(filtered.length - 1);
+  }
+
+  private buildHistoryGeometry(activeIdx: number): void {
+    const pts = this.visibleHistoryPoints;
+    const n = pts.length;
+    if (n === 0) {
+      this.activeHistoryPoint = null;
+      return;
+    }
+
+    const W = 860, padL = 16, padR = 16, padT = 28, padB = 242;
+    let rawMin = Infinity;
+    let rawMax = -Infinity;
+    for (const pt of pts) {
+      if (pt.invested < rawMin) rawMin = pt.invested;
+      if (pt.currentValue < rawMin) rawMin = pt.currentValue;
+      if (pt.invested > rawMax) rawMax = pt.invested;
+      if (pt.currentValue > rawMax) rawMax = pt.currentValue;
+    }
+
+    const span = rawMax - rawMin;
+    const visualPad = Math.max(span * 0.12, rawMax * 0.015, 100);
+    this.historyMinV = Math.max(0, rawMin - visualPad);
+    const maxV = rawMax + visualPad * 0.75;
+    this.historyRangeV = Math.max(1, maxV - this.historyMinV);
+
+    const toX = (i: number) =>
+      n <= 1 ? (padL + (W - padR)) / 2 : padL + (i / (n - 1)) * (W - padL - padR);
+    const toY = (v: number) =>
+      padB - ((v - this.historyMinV) / this.historyRangeV) * (padB - padT);
+
+    if (n === 1) {
+      const yCur = toY(pts[0].currentValue).toFixed(1);
+      const yInv = toY(pts[0].invested).toFixed(1);
+      this.historyChart.currentPath = `M 280 ${yCur} L 580 ${yCur}`;
+      this.historyChart.investedPath = `M 280 ${yInv} L 580 ${yInv}`;
+      this.historyChart.currentAreaPath = `M 280 ${yCur} L 580 ${yCur} L 580 ${padB} L 280 ${padB} Z`;
+      this.historyChart.axisStartLabel = '';
+      this.historyChart.axisMidLabel = this.formatShortDateLabel(pts[0].date);
+      this.historyChart.axisEndLabel = '';
+    } else {
+      const curParts: string[] = [];
+      const invParts: string[] = [];
+      for (let i = 0; i < n; i++) {
+        const pt = pts[i];
+        const x = toX(i).toFixed(1);
+        const yc = toY(pt.currentValue).toFixed(1);
+        const yi = toY(pt.invested).toFixed(1);
+        curParts.push(i === 0 ? `M ${x} ${yc}` : `L ${x} ${yc}`);
+        if (i === 0) {
+          invParts.push(`M ${x} ${yi}`);
+        } else {
+          const prevY = toY(pts[i - 1].invested).toFixed(1);
+          invParts.push(`L ${x} ${prevY} L ${x} ${yi}`);
+        }
+      }
+      const curPath = curParts.join(' ');
+      const lastX = toX(n - 1).toFixed(1);
+      const firstX = toX(0).toFixed(1);
+
+      this.historyChart.currentPath = curPath;
+      this.historyChart.investedPath = invParts.join(' ');
+      this.historyChart.currentAreaPath = `${curPath} L ${lastX} ${padB} L ${firstX} ${padB} Z`;
+      this.historyChart.axisStartLabel = this.formatAxisLabel(pts[0].date);
+      this.historyChart.axisMidLabel = this.formatAxisLabel(pts[Math.floor((n - 1) / 2)].date);
+      this.historyChart.axisEndLabel = this.formatAxisLabel(pts[n - 1].date);
+    }
+
+    this.updateScrubIndex(Math.min(Math.max(0, activeIdx), n - 1));
+  }
+
+  private updateScrubIndex(idx: number): void {
+    const pts = this.visibleHistoryPoints;
+    const n = pts.length;
+    if (n === 0) return;
+
+    const clamped = Math.min(Math.max(0, idx), n - 1);
+    const pt = pts[clamped];
+    const W = 860, padL = 16, padR = 16, padT = 28, padB = 242;
+    const cx = n <= 1 ? (padL + (W - padR)) / 2 : padL + (clamped / (n - 1)) * (W - padL - padR);
+    const toY = (v: number) =>
+      padB - ((v - this.historyMinV) / this.historyRangeV) * (padB - padT);
+
+    this.historyChart.crosshairX = Number(cx.toFixed(1));
+    this.historyChart.dotCurrentY = Number(toY(pt.currentValue).toFixed(1));
+    this.historyChart.dotInvestedY = Number(toY(pt.invested).toFixed(1));
+    this.historyChart.calloutLeftPct = Math.max(14, Math.min(74, (cx / W) * 100));
+    this.activeHistoryPoint = pt;
+  }
+
+  onHistoryMouseMove(event: MouseEvent, svgEl: Element): void {
+    this.scrubByClientX(event.clientX, svgEl);
+  }
+
+  onHistoryTouchMove(event: TouchEvent, svgEl: Element): void {
+    if (event.touches && event.touches.length > 0) {
+      this.scrubByClientX(event.touches[0].clientX, svgEl);
+    }
+  }
+
+  onHistoryPointerLeave(): void {
+    if (this.visibleHistoryPoints.length > 0) {
+      this.updateScrubIndex(this.visibleHistoryPoints.length - 1);
+    }
+  }
+
+  private scrubByClientX(clientX: number, svgEl: Element): void {
+    const n = this.visibleHistoryPoints.length;
+    if (n <= 1) return;
+    const rect = svgEl.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const rel = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    const idx = Math.round(rel * (n - 1));
+    this.updateScrubIndex(idx);
+  }
+
+  formatRupeeWhole(value: number): string {
+    const rounded = Math.round(value || 0);
+    const sign = rounded < 0 ? '-' : '';
+    return `${sign}₹${Math.abs(rounded).toLocaleString('en-IN')}`;
+  }
+
+  formatSignedRupeePnl(diff: number, pct: number): string {
+    const sign = diff >= 0 ? '+' : '-';
+    const amt = Math.abs(diff || 0).toLocaleString('en-IN', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2
+    });
+    const pctText = Number.isFinite(pct) ? pct.toFixed(2) : '0.00';
+    return `${sign}₹${amt} (${pctText}%)`;
+  }
+
+  formatShortDateLabel(ymd: string): string {
+    const parts = (ymd || '').split('-').map(Number);
+    if (parts.length !== 3 || parts.some(isNaN)) return ymd;
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const [y, m, d] = parts;
+    return `${String(d).padStart(2, '0')} ${months[(m - 1) % 12]} '${String(y).slice(-2)}`;
+  }
+
+  private formatAxisLabel(ymd: string): string {
+    const parts = (ymd || '').split('-').map(Number);
+    if (parts.length !== 3 || parts.some(isNaN)) return ymd;
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const [y, m, d] = parts;
+    if (this.selectedAnalyseRange === '1M') {
+      return `${String(d).padStart(2, '0')} ${months[(m - 1) % 12]}`;
+    }
+    return `${months[(m - 1) % 12]} '${String(y).slice(-2)}`;
+  }
+
+  private parseYmd(ymd: string): Date {
+    const [y, m, d] = (ymd || '1970-01-01').split('-').map(Number);
+    return new Date(y, (m || 1) - 1, d || 1);
+  }
+
+  private subtractMonthsClamped(dt: Date, months: number): Date {
+    const targetMonth = dt.getMonth() - months;
+    const first = new Date(dt.getFullYear(), targetMonth, 1);
+    const maxDay = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
+    return new Date(first.getFullYear(), first.getMonth(), Math.min(dt.getDate(), maxDay));
   }
 
   // ── Manual snapshot job trigger ───────────────────────────────
@@ -721,6 +1035,9 @@ export class InvestorComponent implements OnInit {
         this.isTriggeringSnapshot = false;
         this.toastr.success('Snapshot triggered successfully.');
         this.loadAll();
+        if (this.showAnalyseView) {
+          this.loadPortfolioHistory();
+        }
       },
       error: () => {
         this.isTriggeringSnapshot = false;
