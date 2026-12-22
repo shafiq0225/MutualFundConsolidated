@@ -836,7 +836,12 @@
         type="button"
         class="detail-analyse-btn"
         (click)="openAnalyseForScheme(sel)">
-        📊 Analyse this scheme
+        <svg class="detail-analyse-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+          <path d="M3 3v18h18" stroke-linecap="round"/>
+          <path d="M7 15l4-4 3 3 6-7" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <span>Analyse this scheme</span>
+        <span class="detail-analyse-arrow" aria-hidden="true">→</span>
       </button>
     </div>
 
