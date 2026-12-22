@@ -141,3 +141,49 @@ export interface PortfolioMarketCapSplitResponseDto {
   equitySchemeCount: number;
   items: MarketCapSplitItemDto[];
 }
+
+export interface SchemeBreakdownItemDto {
+  schemeCode: string;
+  schemeName: string;
+  fundName: string;
+  assetClass: string;
+  subCategory: string;
+  color: string;
+  lotCount: number;
+  units: number;
+  investedAmount: number;
+  currentValue: number;
+  profitLoss: number;
+  returnPercent: number;
+  portfolioWeightPercent: number;
+  latestNav: number;
+  firstPurchaseDate: string;
+}
+
+export interface PortfolioSchemeBreakdownResponseDto {
+  totalInvested: number;
+  totalCurrentValue: number;
+  totalProfitLoss: number;
+  overallReturnPercent: number;
+  totalSchemes: number;
+  schemes: SchemeBreakdownItemDto[];
+}
+
+export interface SchemeComparisonSeriesDto {
+  schemeCode: string;
+  schemeName: string;
+  assetClass: string;
+  color: string;
+  latestInvested: number;
+  latestCurrentValue: number;
+  latestProfitLoss: number;
+  latestReturnPercent: number;
+  returnPercents: Array<number | null>;
+  currentValues: Array<number | null>;
+  investedAmounts: Array<number | null>;
+}
+
+export interface PortfolioSchemeComparisonResponseDto {
+  dates: string[];
+  series: SchemeComparisonSeriesDto[];
+}

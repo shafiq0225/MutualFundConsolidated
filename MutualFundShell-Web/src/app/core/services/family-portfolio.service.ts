@@ -7,12 +7,15 @@ import {
   MemberHoldingsDto,
   PortfolioAssetSplitResponseDto,
   PortfolioHistoryResponseDto,
-  PortfolioMarketCapSplitResponseDto
+  PortfolioMarketCapSplitResponseDto,
+  PortfolioSchemeBreakdownResponseDto,
+  PortfolioSchemeComparisonResponseDto
 } from '../models/family-portfolio.model';
 
 export interface PortfolioFilterParams {
   investorUserId?: string | null;
   schemeCode?: string | null;
+  schemeCodes?: string[] | null;
   fromDate?: string | null;
   toDate?: string | null;
 }
@@ -45,6 +48,20 @@ export class FamilyPortfolioService {
     );
   }
 
+  getPortfolioSchemeBreakdown(params?: PortfolioFilterParams): Observable<PortfolioSchemeBreakdownResponseDto> {
+    const qs = this.buildPortfolioQuery(params);
+    return this.http.get<PortfolioSchemeBreakdownResponseDto>(
+      `${environment.apiUrl}/api/portfolio/scheme-breakdown${qs ? '?' + qs : ''}`
+    );
+  }
+
+  getPortfolioSchemeComparison(params?: PortfolioFilterParams): Observable<PortfolioSchemeComparisonResponseDto> {
+    const qs = this.buildPortfolioQuery(params);
+    return this.http.get<PortfolioSchemeComparisonResponseDto>(
+      `${environment.apiUrl}/api/portfolio/scheme-comparison${qs ? '?' + qs : ''}`
+    );
+  }
+
   private buildPortfolioQuery(params?: PortfolioFilterParams): string {
     const query = new URLSearchParams();
     if (params?.investorUserId && params.investorUserId !== 'all' && params.investorUserId !== 'family') {
@@ -52,6 +69,9 @@ export class FamilyPortfolioService {
     }
     if (params?.schemeCode && params.schemeCode !== 'all') {
       query.set('schemeCode', params.schemeCode);
+    }
+    if (params?.schemeCodes && params.schemeCodes.length > 0) {
+      query.set('schemeCodes', params.schemeCodes.join(','));
     }
     if (params?.fromDate) {
       query.set('fromDate', params.fromDate);

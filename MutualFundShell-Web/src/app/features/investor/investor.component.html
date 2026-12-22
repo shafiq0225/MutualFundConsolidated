@@ -118,8 +118,24 @@
       <button type="button" class="back-btn" (click)="closeAnalyseView()">
         ← Back to portfolio
       </button>
-      <div class="analyse-scope-pill">
-        Scope: <strong>{{ analyseScopeLabel }}</strong>
+      <div class="analyse-scope-actions">
+        <div class="analyse-scope-pill">
+          <span>Scope: <strong>{{ analyseScopeLabel }}</strong></span>
+          <button
+            *ngIf="focusedSchemeCode"
+            type="button"
+            class="analyse-clear-scheme"
+            (click)="onSchemeFilterChange('all')">
+            ✕ All schemes
+          </button>
+        </div>
+        <button
+          *ngIf="focusedSchemeCode"
+          type="button"
+          class="analyse-ledger-jump"
+          (click)="openFocusedSchemeLedger()">
+          View scheme ledger →
+        </button>
       </div>
     </div>
 
@@ -127,101 +143,208 @@
       <div class="analyse-section-head">
         <div>
           <h2 class="analyse-heading">MF Portfolio analysis</h2>
-          <p class="analyse-sub">Historical Current Value vs Cumulative Invested Capital (hover or slide to inspect any date)</p>
+          <p class="analyse-sub">
+            {{ analyseChartMode === 'compare'
+              ? 'Cumulative return % across selected schemes (check up to 4 rows below to compare)'
+              : 'Historical Current Value vs Cumulative Invested Capital (hover or slide to inspect any date)' }}
+          </p>
         </div>
-        <span class="analyse-badge" *ngIf="activeHistoryPoint && !analyseLoading">
-          {{ visibleHistoryPoints.length }} trading days
-        </span>
+        <div class="analyse-head-tools">
+          <div class="analyse-mode-tabs" role="tablist" aria-label="Chart display mode">
+            <button
+              type="button"
+              class="analyse-mode-btn"
+              [class.active]="analyseChartMode === 'value'"
+              (click)="setAnalyseChartMode('value')">
+              Value vs Invested (₹)
+            </button>
+            <button
+              type="button"
+              class="analyse-mode-btn"
+              [class.active]="analyseChartMode === 'compare'"
+              (click)="setAnalyseChartMode('compare')">
+              Compare Schemes (%)
+            </button>
+          </div>
+          <span class="analyse-badge" *ngIf="analyseChartMode === 'value' && activeHistoryPoint && !analyseLoading">
+            {{ visibleHistoryPoints.length }} trading days
+          </span>
+          <span class="analyse-badge" *ngIf="analyseChartMode === 'compare' && visibleCompareDates.length > 0 && !compareLoading">
+            {{ visibleCompareDates.length }} trading days
+          </span>
+        </div>
       </div>
 
       <div class="analyse-card">
-        <div class="analyse-state" *ngIf="analyseLoading">
-          <div class="analyse-spinner"></div>
-          <span>Loading portfolio value trajectory…</span>
-        </div>
+        <!-- MODE 1: VALUE VS INVESTED (₹) -->
+        <ng-container *ngIf="analyseChartMode === 'value'">
+          <div class="analyse-state" *ngIf="analyseLoading">
+            <div class="analyse-spinner"></div>
+            <span>Loading portfolio value trajectory…</span>
+          </div>
 
-        <div class="analyse-state analyse-error" *ngIf="!analyseLoading && analyseError">
-          <span>{{ analyseError }}</span>
-          <button type="button" class="analyse-retry-btn" (click)="loadPortfolioHistory()">Retry</button>
-        </div>
+          <div class="analyse-state analyse-error" *ngIf="!analyseLoading && analyseError">
+            <span>{{ analyseError }}</span>
+            <button type="button" class="analyse-retry-btn" (click)="loadPortfolioHistory()">Retry</button>
+          </div>
 
-        <div class="analyse-state" *ngIf="!analyseLoading && !analyseError && visibleHistoryPoints.length === 0">
-          <span>No portfolio history matches the active Member, Scheme, or Order Date Range filter.</span>
-        </div>
+          <div class="analyse-state" *ngIf="!analyseLoading && !analyseError && visibleHistoryPoints.length === 0">
+            <span>No portfolio history matches the active Member, Scheme, or Order Date Range filter.</span>
+          </div>
 
-        <ng-container *ngIf="!analyseLoading && !analyseError && visibleHistoryPoints.length > 0 && activeHistoryPoint as pt">
-          <div class="analyse-kpis">
-            <div>
-              <div class="analyse-kpi-label">
-                <span>Current</span>
-                <span class="swatch swatch-current"></span>
+          <ng-container *ngIf="!analyseLoading && !analyseError && visibleHistoryPoints.length > 0 && activeHistoryPoint as pt">
+            <div class="analyse-kpis">
+              <div>
+                <div class="analyse-kpi-label">
+                  <span>Current</span>
+                  <span class="swatch swatch-current"></span>
+                </div>
+                <div class="analyse-kpi-value">{{ formatRupeeWhole(pt.currentValue) }}</div>
               </div>
-              <div class="analyse-kpi-value">{{ formatRupeeWhole(pt.currentValue) }}</div>
-            </div>
 
-            <div class="analyse-kpi-right">
-              <div class="analyse-kpi-label analyse-kpi-label-right">
-                <span class="swatch swatch-invested"></span>
-                <span>Invested</span>
+              <div class="analyse-kpi-right">
+                <div class="analyse-kpi-label analyse-kpi-label-right">
+                  <span class="swatch swatch-invested"></span>
+                  <span>Invested</span>
+                </div>
+                <div class="analyse-kpi-value">{{ formatRupeeWhole(pt.invested) }}</div>
               </div>
-              <div class="analyse-kpi-value">{{ formatRupeeWhole(pt.invested) }}</div>
-            </div>
-          </div>
-
-          <div class="analyse-chart-stage">
-            <div
-              class="analyse-floating-callout"
-              [style.left.%]="historyChart.calloutLeftPct">
-              <span class="callout-gain" [class.gain]="pt.profitLoss >= 0" [class.loss]="pt.profitLoss < 0">
-                {{ formatSignedRupeePnl(pt.profitLoss, pt.returnPercent) }}
-              </span>
-              <span class="callout-date">on {{ formatShortDateLabel(pt.date) }}</span>
             </div>
 
-            <div class="analyse-mobile-callout">
-              <span class="callout-date">on {{ formatShortDateLabel(pt.date) }}</span>
-              <span class="callout-gain" [class.gain]="pt.profitLoss >= 0" [class.loss]="pt.profitLoss < 0">
-                {{ formatSignedRupeePnl(pt.profitLoss, pt.returnPercent) }}
-              </span>
+            <div class="analyse-chart-stage">
+              <div
+                class="analyse-floating-callout"
+                [style.left.%]="historyChart.calloutLeftPct">
+                <span class="callout-gain" [class.gain]="pt.profitLoss >= 0" [class.loss]="pt.profitLoss < 0">
+                  {{ formatSignedRupeePnl(pt.profitLoss, pt.returnPercent) }}
+                </span>
+                <span class="callout-date">on {{ formatShortDateLabel(pt.date) }}</span>
+              </div>
+
+              <div class="analyse-mobile-callout">
+                <span class="callout-date">on {{ formatShortDateLabel(pt.date) }}</span>
+                <span class="callout-gain" [class.gain]="pt.profitLoss >= 0" [class.loss]="pt.profitLoss < 0">
+                  {{ formatSignedRupeePnl(pt.profitLoss, pt.returnPercent) }}
+                </span>
+              </div>
+
+              <svg
+                #historySvg
+                viewBox="0 0 860 280"
+                class="analyse-svg"
+                (mousemove)="onHistoryMouseMove($event, historySvg)"
+                (touchstart)="onHistoryTouchMove($event, historySvg)"
+                (touchmove)="onHistoryTouchMove($event, historySvg)"
+                (mouseleave)="onHistoryPointerLeave()">
+                <line x1="16" y1="242" x2="844" y2="242" stroke="#EAE3D5" stroke-width="1" />
+                <line x1="16" y1="140" x2="844" y2="140" stroke="#F4EFE4" stroke-width="1" stroke-dasharray="3 4" />
+                <line x1="16" y1="42" x2="844" y2="42" stroke="#F4EFE4" stroke-width="1" stroke-dasharray="3 4" />
+
+                <path *ngIf="historyChart.currentAreaPath" [attr.d]="historyChart.currentAreaPath" fill="rgba(92, 110, 168, 0.09)" />
+                <path *ngIf="historyChart.investedPath" [attr.d]="historyChart.investedPath" fill="none" stroke="#9A9486" stroke-width="2" stroke-dasharray="4 3" />
+                <path *ngIf="historyChart.currentPath" [attr.d]="historyChart.currentPath" fill="none" stroke="#5C6EA8" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" />
+
+                <line [attr.x1]="historyChart.crosshairX" y1="20" [attr.x2]="historyChart.crosshairX" y2="242" stroke="#C8C0AF" stroke-width="1.2" />
+                <circle [attr.cx]="historyChart.crosshairX" [attr.cy]="historyChart.dotInvestedY" r="4" fill="#9A9486" stroke="#FFFFFF" stroke-width="1.5" />
+                <circle [attr.cx]="historyChart.crosshairX" [attr.cy]="historyChart.dotCurrentY" r="4.8" fill="#5C6EA8" stroke="#FFFFFF" stroke-width="1.5" />
+
+                <text *ngIf="historyChart.axisStartLabel" x="16" y="266" fill="#6B6455" font-size="12" class="analyse-svg-axis">{{ historyChart.axisStartLabel }}</text>
+                <text *ngIf="historyChart.axisMidLabel" x="430" y="266" text-anchor="middle" fill="#6B6455" font-size="12" class="analyse-svg-axis">{{ historyChart.axisMidLabel }}</text>
+                <text *ngIf="historyChart.axisEndLabel" x="844" y="266" text-anchor="end" fill="#6B6455" font-size="12" class="analyse-svg-axis">{{ historyChart.axisEndLabel }}</text>
+              </svg>
             </div>
-
-            <svg
-              #historySvg
-              viewBox="0 0 860 280"
-              class="analyse-svg"
-              (mousemove)="onHistoryMouseMove($event, historySvg)"
-              (touchstart)="onHistoryTouchMove($event, historySvg)"
-              (touchmove)="onHistoryTouchMove($event, historySvg)"
-              (mouseleave)="onHistoryPointerLeave()">
-              <line x1="16" y1="242" x2="844" y2="242" stroke="#EAE3D5" stroke-width="1" />
-              <line x1="16" y1="140" x2="844" y2="140" stroke="#F4EFE4" stroke-width="1" stroke-dasharray="3 4" />
-              <line x1="16" y1="42" x2="844" y2="42" stroke="#F4EFE4" stroke-width="1" stroke-dasharray="3 4" />
-
-              <path *ngIf="historyChart.currentAreaPath" [attr.d]="historyChart.currentAreaPath" fill="rgba(92, 110, 168, 0.09)" />
-              <path *ngIf="historyChart.investedPath" [attr.d]="historyChart.investedPath" fill="none" stroke="#9A9486" stroke-width="2" stroke-dasharray="4 3" />
-              <path *ngIf="historyChart.currentPath" [attr.d]="historyChart.currentPath" fill="none" stroke="#5C6EA8" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" />
-
-              <line [attr.x1]="historyChart.crosshairX" y1="20" [attr.x2]="historyChart.crosshairX" y2="242" stroke="#C8C0AF" stroke-width="1.2" />
-              <circle [attr.cx]="historyChart.crosshairX" [attr.cy]="historyChart.dotInvestedY" r="4" fill="#9A9486" stroke="#FFFFFF" stroke-width="1.5" />
-              <circle [attr.cx]="historyChart.crosshairX" [attr.cy]="historyChart.dotCurrentY" r="4.8" fill="#5C6EA8" stroke="#FFFFFF" stroke-width="1.5" />
-
-              <text *ngIf="historyChart.axisStartLabel" x="16" y="266" fill="#6B6455" font-size="12" class="analyse-svg-axis">{{ historyChart.axisStartLabel }}</text>
-              <text *ngIf="historyChart.axisMidLabel" x="430" y="266" text-anchor="middle" fill="#6B6455" font-size="12" class="analyse-svg-axis">{{ historyChart.axisMidLabel }}</text>
-              <text *ngIf="historyChart.axisEndLabel" x="844" y="266" text-anchor="end" fill="#6B6455" font-size="12" class="analyse-svg-axis">{{ historyChart.axisEndLabel }}</text>
-            </svg>
-          </div>
-
-          <div class="analyse-ranges">
-            <button
-              type="button"
-              *ngFor="let r of analyseRanges"
-              class="analyse-range-pill"
-              [class.active]="selectedAnalyseRange === r"
-              (click)="setAnalyseRange(r)">
-              {{ r }}
-            </button>
-          </div>
+          </ng-container>
         </ng-container>
+
+        <!-- MODE 2: COMPARE SCHEMES (%) -->
+        <ng-container *ngIf="analyseChartMode === 'compare'">
+          <div class="analyse-state" *ngIf="compareLoading">
+            <div class="analyse-spinner"></div>
+            <span>Loading scheme comparison curves…</span>
+          </div>
+
+          <div class="analyse-state analyse-error" *ngIf="!compareLoading && compareError">
+            <span>{{ compareError }}</span>
+            <button type="button" class="analyse-retry-btn" (click)="loadSchemeComparison()">Retry</button>
+          </div>
+
+          <div class="analyse-state" *ngIf="!compareLoading && !compareError && visibleCompareDates.length === 0">
+            <span>Select at least one active scheme below to compare historical return %.</span>
+          </div>
+
+          <ng-container *ngIf="!compareLoading && !compareError && visibleCompareDates.length > 0">
+            <div class="compare-legend-bar">
+              <div class="compare-legend-chips">
+                <div class="compare-chip" *ngFor="let r of activeCompareReadouts">
+                  <span class="compare-chip-dot" [style.background]="r.color"></span>
+                  <span class="compare-chip-name">{{ r.shortName }}</span>
+                  <span class="compare-chip-pct" [class.gain]="(r.pct ?? 0) >= 0" [class.loss]="(r.pct ?? 0) < 0" *ngIf="r.pct !== null; else noHoldYet">
+                    {{ formatSignedPercent(r.pct) }}
+                  </span>
+                  <ng-template #noHoldYet>
+                    <span class="compare-chip-na">—</span>
+                  </ng-template>
+                </div>
+              </div>
+              <span class="compare-date-pill" *ngIf="activeCompareDateLabel">
+                on {{ activeCompareDateLabel }}
+              </span>
+            </div>
+
+            <div class="analyse-chart-stage">
+              <svg
+                #compareSvg
+                viewBox="0 0 860 280"
+                class="analyse-svg"
+                (mousemove)="onHistoryMouseMove($event, compareSvg)"
+                (touchstart)="onHistoryTouchMove($event, compareSvg)"
+                (touchmove)="onHistoryTouchMove($event, compareSvg)"
+                (mouseleave)="onHistoryPointerLeave()">
+                <line x1="16" y1="242" x2="844" y2="242" stroke="#EAE3D5" stroke-width="1" />
+                <line x1="16" y1="140" x2="844" y2="140" stroke="#F4EFE4" stroke-width="1" stroke-dasharray="3 4" />
+                <line x1="16" y1="42" x2="844" y2="42" stroke="#F4EFE4" stroke-width="1" stroke-dasharray="3 4" />
+                <line *ngIf="compareZeroY !== null" x1="16" [attr.y1]="compareZeroY" x2="844" [attr.y2]="compareZeroY" stroke="#C8C0AF" stroke-width="1" stroke-dasharray="4 3" />
+
+                <path
+                  *ngFor="let s of compareSeriesRender"
+                  [attr.d]="s.path"
+                  fill="none"
+                  [attr.stroke]="s.color"
+                  stroke-width="2.4"
+                  stroke-linecap="round"
+                  stroke-linejoin="round" />
+
+                <line [attr.x1]="compareChartMeta.crosshairX" y1="20" [attr.x2]="compareChartMeta.crosshairX" y2="242" stroke="#C8C0AF" stroke-width="1.2" />
+
+                <ng-container *ngFor="let s of compareSeriesRender">
+                  <circle
+                    *ngIf="s.scrubY !== null"
+                    [attr.cx]="compareChartMeta.crosshairX"
+                    [attr.cy]="s.scrubY"
+                    r="4.5"
+                    [attr.fill]="s.color"
+                    stroke="#FFFFFF"
+                    stroke-width="1.5" />
+                </ng-container>
+
+                <text *ngIf="compareChartMeta.axisStartLabel" x="16" y="266" fill="#6B6455" font-size="12" class="analyse-svg-axis">{{ compareChartMeta.axisStartLabel }}</text>
+                <text *ngIf="compareChartMeta.axisMidLabel" x="430" y="266" text-anchor="middle" fill="#6B6455" font-size="12" class="analyse-svg-axis">{{ compareChartMeta.axisMidLabel }}</text>
+                <text *ngIf="compareChartMeta.axisEndLabel" x="844" y="266" text-anchor="end" fill="#6B6455" font-size="12" class="analyse-svg-axis">{{ compareChartMeta.axisEndLabel }}</text>
+              </svg>
+            </div>
+          </ng-container>
+        </ng-container>
+
+        <div class="analyse-ranges" *ngIf="(analyseChartMode === 'value' && visibleHistoryPoints.length > 0 && !analyseLoading && !analyseError) || (analyseChartMode === 'compare' && visibleCompareDates.length > 0 && !compareLoading && !compareError)">
+          <button
+            type="button"
+            *ngFor="let r of analyseRanges"
+            class="analyse-range-pill"
+            [class.active]="selectedAnalyseRange === r"
+            (click)="setAnalyseRange(r)">
+            {{ r }}
+          </button>
+        </div>
       </div>
     </section>
 
@@ -409,6 +532,164 @@
         </div>
       </section>
     </div>
+
+    <!-- FEATURE #4: SCHEME-WISE ANALYSIS BREAKDOWN & COMPARISON -->
+    <section class="scheme-breakdown-card">
+      <div class="sb-head">
+        <div>
+          <h2 class="split-card-title">Scheme-wise analysis</h2>
+          <p class="split-card-sub">Click any scheme to focus Analyse on it, or check Compare (up to 4) to race return % curves above</p>
+        </div>
+
+        <div class="sb-controls" *ngIf="schemeBreakdown && !schemeBreakdownLoading && schemeBreakdown.schemes.length > 0">
+          <div class="sb-cat-pills">
+            <button
+              type="button"
+              *ngFor="let cat of schemeBreakdownCategories"
+              class="sb-cat-pill"
+              [class.active]="schemeBreakdownCat === cat.key"
+              (click)="setSchemeBreakdownCat(cat.key)">
+              {{ cat.label }} ({{ cat.count }})
+            </button>
+          </div>
+
+          <select class="sb-sort-select" [(ngModel)]="schemeBreakdownSort" aria-label="Sort scheme-wise analysis">
+            <option value="current-desc">Sort: Current Value</option>
+            <option value="weight-desc">Sort: Portfolio Weight</option>
+            <option value="return-desc">Sort: Return %</option>
+            <option value="pnl-desc">Sort: P&amp;L (₹)</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="analyse-state" *ngIf="schemeBreakdownLoading">
+        <div class="analyse-spinner"></div>
+        <span>Loading scheme-wise performance &amp; weights…</span>
+      </div>
+
+      <div class="analyse-state analyse-error" *ngIf="!schemeBreakdownLoading && schemeBreakdownError">
+        <span>{{ schemeBreakdownError }}</span>
+        <button type="button" class="analyse-retry-btn" (click)="loadSchemeBreakdown()">Retry</button>
+      </div>
+
+      <div class="analyse-state" *ngIf="!schemeBreakdownLoading && !schemeBreakdownError && (!schemeBreakdown || schemeBreakdown.schemes.length === 0)">
+        <span>No active scheme holdings match the Member or Order Date Range filter.</span>
+      </div>
+
+      <ng-container *ngIf="!schemeBreakdownLoading && !schemeBreakdownError && schemeBreakdown && schemeBreakdown.schemes.length > 0">
+        <!-- Desktop Table -->
+        <div class="sb-table-wrap">
+          <table class="sb-table">
+            <thead>
+              <tr>
+                <th>Compare</th>
+                <th>Scheme &amp; Asset Class</th>
+                <th>Weight</th>
+                <th class="num-col">Invested</th>
+                <th class="num-col">Current</th>
+                <th class="num-col">P&amp;L (%)</th>
+                <th class="num-col">Focus</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr
+                *ngFor="let s of filteredBreakdownSchemes"
+                class="sb-row"
+                [class.focused]="focusedSchemeCode === s.schemeCode"
+                (click)="focusSchemeFromAnalyse(s)">
+                <td (click)="$event.stopPropagation()">
+                  <input
+                    type="checkbox"
+                    class="sb-compare-check"
+                    [checked]="isSchemeCompared(s.schemeCode)"
+                    (change)="toggleCompareScheme(s.schemeCode, $event)"
+                    [attr.aria-label]="'Compare ' + s.schemeName" />
+                </td>
+                <td>
+                  <div class="sb-scheme-title">{{ s.schemeName }}</div>
+                  <div class="sb-scheme-sub">
+                    <span class="sb-dot" [style.background]="s.color"></span>
+                    <span>{{ s.assetClass }} · {{ s.subCategory }}</span>
+                    <span>· {{ s.lotCount }} {{ s.lotCount === 1 ? 'lot' : 'lots' }}</span>
+                  </div>
+                </td>
+                <td class="sb-weight-cell">
+                  <div class="sb-weight-wrap">
+                    <div class="sb-weight-track">
+                      <div class="sb-weight-fill" [style.width.%]="s.portfolioWeightPercent" [style.background]="s.color"></div>
+                    </div>
+                    <span class="sb-mono sb-weight-pct">{{ s.portfolioWeightPercent.toFixed(1) }}%</span>
+                  </div>
+                </td>
+                <td class="num-col sb-mono">{{ formatRupeeWhole(s.investedAmount) }}</td>
+                <td class="num-col sb-mono sb-strong">{{ formatRupeeWhole(s.currentValue) }}</td>
+                <td class="num-col sb-mono sb-pnl" [class.gain]="s.profitLoss >= 0" [class.loss]="s.profitLoss < 0">
+                  {{ formatSignedRupeePnl(s.profitLoss, s.returnPercent) }}
+                </td>
+                <td class="num-col">
+                  <button
+                    type="button"
+                    class="sb-focus-btn"
+                    [class.active]="focusedSchemeCode === s.schemeCode"
+                    (click)="$event.stopPropagation(); focusSchemeFromAnalyse(s)">
+                    {{ focusedSchemeCode === s.schemeCode ? 'Focused ✓' : 'Analyse →' }}
+                  </button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <!-- Mobile Cards -->
+        <div class="sb-mobile-list">
+          <div
+            *ngFor="let s of filteredBreakdownSchemes"
+            class="sb-mobile-card"
+            [class.focused]="focusedSchemeCode === s.schemeCode">
+            <div class="sb-mobile-top">
+              <div>
+                <div class="sb-scheme-title">{{ s.schemeName }}</div>
+                <div class="sb-scheme-sub">
+                  <span class="sb-dot" [style.background]="s.color"></span>
+                  <span>{{ s.assetClass }} · {{ s.subCategory }} · {{ s.portfolioWeightPercent.toFixed(1) }}% weight</span>
+                </div>
+              </div>
+              <label class="sb-mobile-compare" (click)="$event.stopPropagation()">
+                <input
+                  type="checkbox"
+                  class="sb-compare-check"
+                  [checked]="isSchemeCompared(s.schemeCode)"
+                  (change)="toggleCompareScheme(s.schemeCode, $event)" />
+                <span>Compare</span>
+              </label>
+            </div>
+            <div class="sb-mobile-metrics">
+              <div>
+                <span class="sb-m-lbl">Invested</span>
+                <span class="sb-mono sb-m-val">{{ formatRupeeWhole(s.investedAmount) }}</span>
+              </div>
+              <div>
+                <span class="sb-m-lbl">Current</span>
+                <span class="sb-mono sb-strong">{{ formatRupeeWhole(s.currentValue) }}</span>
+              </div>
+              <div class="sb-m-right">
+                <span class="sb-m-lbl">Return</span>
+                <span class="sb-mono sb-pnl" [class.gain]="s.profitLoss >= 0" [class.loss]="s.profitLoss < 0">
+                  {{ formatSignedPercent(s.returnPercent) }}
+                </span>
+              </div>
+            </div>
+            <button
+              type="button"
+              class="sb-mobile-focus-btn"
+              [class.active]="focusedSchemeCode === s.schemeCode"
+              (click)="focusSchemeFromAnalyse(s)">
+              {{ focusedSchemeCode === s.schemeCode ? 'Focused ✓ (tap to reset)' : 'Focus Analyse on this scheme →' }}
+            </button>
+          </div>
+        </div>
+      </ng-container>
+    </section>
   </div>
 
   <!-- ===================== DASHBOARD VIEW ===================== -->
@@ -532,7 +813,12 @@
               </div>
             </div>
           </div>
-          <div class="view-hint">View full ledger →</div>
+          <div class="scheme-card-footer">
+            <span class="view-hint">View full ledger →</span>
+            <button type="button" class="scheme-analyse-chip" (click)="openAnalyseForScheme(s, $event)">
+              Analyse ↗
+            </button>
+          </div>
         </div>
         <div class="empty-note" *ngIf="!filteredSchemes.length">No schemes held by this member yet.</div>
       </div>
@@ -542,7 +828,16 @@
 
   <!-- ===================== DETAIL VIEW ===================== -->
   <div class="detail-view" [class.active]="showDetailView">
-    <button class="back-btn" (click)="closeSchemeDetail()">← Back to portfolio</button>
+    <div class="detail-actions-bar">
+      <button class="back-btn" (click)="closeSchemeDetail()">← Back to portfolio</button>
+      <button
+        *ngIf="selectedScheme as sel"
+        type="button"
+        class="detail-analyse-btn"
+        (click)="openAnalyseForScheme(sel)">
+        📊 Analyse this scheme
+      </button>
+    </div>
 
     <div class="detail-header" *ngIf="selectedScheme">
       <div>

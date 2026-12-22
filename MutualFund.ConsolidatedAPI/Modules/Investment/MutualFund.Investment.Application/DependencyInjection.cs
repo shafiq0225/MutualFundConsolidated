@@ -34,6 +34,8 @@ namespace MutualFund.Investment.Application
             services.AddScoped<GetPortfolioHistoryQuery>();
             services.AddScoped<GetPortfolioAssetSplitQuery>();
             services.AddScoped<GetPortfolioMarketCapSplitQuery>();
+            services.AddScoped<GetPortfolioSchemeBreakdownQuery>();
+            services.AddScoped<GetPortfolioSchemeComparisonQuery>();
             services.AddScoped<GetFamilyPortfolioQuery>();
             services.AddScoped<GetAllHoldingsQuery>();
 

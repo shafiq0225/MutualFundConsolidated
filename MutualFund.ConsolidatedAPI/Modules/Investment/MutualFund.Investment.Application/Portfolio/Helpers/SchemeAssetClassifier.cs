@@ -56,6 +56,25 @@ namespace MutualFund.Investment.Application.Portfolio.Helpers
             };
         }
 
+        public static string ResolveShortSubCategory(string? schemeName)
+        {
+            var (detail, _) = Classify(schemeName);
+            return detail switch
+            {
+                "Tax Saver - ELSS (80C)" => "ELSS (80C)",
+                "Commodities - Gold & Silver" => "Gold & Silver",
+                "Commodities - Gold ETF" => "Gold ETF",
+                "Commodities - Gold" => "Gold",
+                "Debt - Banking & PSU" => "Banking & PSU",
+                "Debt & Fixed Income" => "Fixed Income",
+                "Equity - Mid Cap" => "Mid Cap",
+                "Equity - Multi Cap" => "Multi Cap",
+                "Equity - Small Cap" => "Small Cap",
+                "Equity - Large Cap" => "Large Cap",
+                _ => detail
+            };
+        }
+
         public static string GetAssetClassColor(string assetClass) => assetClass switch
         {
             "Equity" => "#45A2E5",

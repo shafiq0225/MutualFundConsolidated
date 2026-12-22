@@ -19,7 +19,11 @@ import {
   AssetSplitItemDto,
   PortfolioAssetSplitResponseDto,
   MarketCapSplitItemDto,
-  PortfolioMarketCapSplitResponseDto
+  PortfolioMarketCapSplitResponseDto,
+  SchemeBreakdownItemDto,
+  PortfolioSchemeBreakdownResponseDto,
+  SchemeComparisonSeriesDto,
+  PortfolioSchemeComparisonResponseDto
 } from '../../core/models/family-portfolio.model';
 import { HoldingDto } from '../../core/models/holding.model';
 import { AuthFamilyMemberDto } from '../../core/models/auth-family.model';
@@ -197,6 +201,45 @@ export class InvestorComponent implements OnInit {
   hoveredMarketCap: string | null = null;
   pinnedMarketCap: string | null = null;
   private mcapSplitLoadSeq = 0;
+
+  // Scheme-wise analysis & Multi-Scheme Compare (feature #4)
+  analyseChartMode: 'value' | 'compare' = 'value';
+  schemeBreakdownLoading = false;
+  schemeBreakdownError: string | null = null;
+  schemeBreakdown: PortfolioSchemeBreakdownResponseDto | null = null;
+  schemeBreakdownCat: 'all' | 'Equity' | 'Debt' | 'Commodities' | 'Hybrid' = 'all';
+  schemeBreakdownSort: 'current-desc' | 'return-desc' | 'pnl-desc' | 'weight-desc' = 'current-desc';
+  private schemeBreakdownLoadSeq = 0;
+
+  compareLoading = false;
+  compareError: string | null = null;
+  compareSchemeCodes: string[] = [];
+  compareData: PortfolioSchemeComparisonResponseDto | null = null;
+  visibleCompareDates: string[] = [];
+  compareScrubIdx = -1;
+  compareZeroY: number | null = null;
+  compareSeriesRender: Array<{
+    schemeCode: string;
+    schemeName: string;
+    shortName: string;
+    color: string;
+    path: string;
+    endX: number | null;
+    endY: number | null;
+    scrubY: number | null;
+    latestReturnPercent: number;
+  }> = [];
+  compareChartMeta = {
+    crosshairX: 844,
+    calloutLeftPct: 68,
+    axisStartLabel: '',
+    axisMidLabel: '',
+    axisEndLabel: ''
+  };
+  private compareMinPct = 0;
+  private compareRangePct = 1;
+  private compareVisibleValues: Array<Array<number | null>> = [];
+  private compareLoadSeq = 0;
 
   // Instant hover tooltip state
   activeTooltip: { label: string; value: string; color: string; x: number; y: number } | null = null;
@@ -639,7 +682,10 @@ export class InvestorComponent implements OnInit {
   onSchemeFilterChange(val: string): void {
     this.schemeFilter = val;
     if (this.showAnalyseView) {
-      this.loadAnalyseData();
+      if (val !== 'all' && this.analyseChartMode === 'compare') {
+        this.analyseChartMode = 'value';
+      }
+      this.loadAnalyseData(false);
     }
     if (this.showDetailView) {
       if (val === 'all') {
@@ -843,10 +889,218 @@ export class InvestorComponent implements OnInit {
     };
   }
 
-  loadAnalyseData(): void {
+  loadAnalyseData(includeBreakdown = true): void {
     this.loadPortfolioHistory();
     this.loadAssetSplit();
     this.loadMarketCapSplit();
+    if (includeBreakdown) {
+      this.loadSchemeBreakdown();
+    }
+    if (this.analyseChartMode === 'compare') {
+      this.loadSchemeComparison();
+    }
+  }
+
+  get focusedSchemeCode(): string | null {
+    if (this.schemeFilter === 'all') return null;
+    const byCard = this.schemeCards.find(c => c.schemeName === this.schemeFilter)?.schemeCode;
+    if (byCard) return byCard;
+    return this.schemeBreakdown?.schemes?.find(s => s.schemeName === this.schemeFilter)?.schemeCode ?? null;
+  }
+
+  setAnalyseChartMode(mode: 'value' | 'compare'): void {
+    if (this.analyseChartMode === mode) return;
+    if (mode === 'compare' && this.schemeFilter !== 'all') {
+      this.schemeFilter = 'all';
+      this.loadPortfolioHistory();
+      this.loadAssetSplit();
+      this.loadMarketCapSplit();
+    }
+    this.analyseChartMode = mode;
+    if (mode === 'compare') {
+      this.loadSchemeComparison();
+    }
+  }
+
+  openAnalyseForScheme(scheme: { schemeCode: string; schemeName: string }, event?: Event): void {
+    event?.stopPropagation();
+    const canonicalFilter =
+      this.schemeCards.find(c => c.schemeCode === scheme.schemeCode)?.schemeName ?? scheme.schemeName;
+    this.schemeFilter = canonicalFilter;
+    this.showDetailView = false;
+    this.selectedScheme = null;
+    this.ledgerRows = [];
+    this.showAnalyseView = true;
+    this.analyseChartMode = 'value';
+    this.loadAnalyseData(true);
+    setTimeout(() => {
+      const wrap = document.querySelector('.wrap');
+      if (wrap) {
+        wrap.scrollIntoView({ block: 'start', behavior: 'smooth' });
+      }
+    }, 40);
+  }
+
+  openFocusedSchemeLedger(): void {
+    const code = this.focusedSchemeCode;
+    const match = this.schemeCards.find(
+      c => (code && c.schemeCode === code) || c.schemeName === this.schemeFilter
+    );
+    if (match) {
+      this.openSchemeDetail(match);
+    }
+  }
+
+  focusSchemeFromAnalyse(item: SchemeBreakdownItemDto): void {
+    if (this.focusedSchemeCode === item.schemeCode) {
+      this.onSchemeFilterChange('all');
+      return;
+    }
+    const filterName =
+      this.schemeCards.find(c => c.schemeCode === item.schemeCode)?.schemeName ?? item.schemeName;
+    this.analyseChartMode = 'value';
+    this.schemeFilter = filterName;
+    this.loadPortfolioHistory();
+    this.loadAssetSplit();
+    this.loadMarketCapSplit();
+    setTimeout(() => {
+      const topbar = document.querySelector('.analyse-topbar');
+      if (topbar) {
+        topbar.scrollIntoView({ block: 'start', behavior: 'smooth' });
+      }
+    }, 30);
+  }
+
+  loadSchemeBreakdown(): void {
+    const reqId = ++this.schemeBreakdownLoadSeq;
+    this.schemeBreakdownLoading = true;
+    this.schemeBreakdownError = null;
+
+    this.familyService
+      .getPortfolioSchemeBreakdown(this.getAnalyseFilterParams())
+      .subscribe({
+        next: (res: PortfolioSchemeBreakdownResponseDto) => {
+          if (reqId !== this.schemeBreakdownLoadSeq) return;
+          this.schemeBreakdownLoading = false;
+          this.schemeBreakdown = res;
+
+          const validSet = new Set((res?.schemes ?? []).map(s => s.schemeCode));
+          this.compareSchemeCodes = this.compareSchemeCodes.filter(c => validSet.has(c));
+          if (this.compareSchemeCodes.length === 0 && (res?.schemes?.length ?? 0) > 0) {
+            this.compareSchemeCodes = res.schemes.slice(0, 3).map(s => s.schemeCode);
+          }
+          if (this.schemeBreakdownCat !== 'all'
+              && !(res?.schemes ?? []).some(s => s.assetClass === this.schemeBreakdownCat)) {
+            this.schemeBreakdownCat = 'all';
+          }
+        },
+        error: () => {
+          if (reqId !== this.schemeBreakdownLoadSeq) return;
+          this.schemeBreakdownLoading = false;
+          this.schemeBreakdownError = 'Failed to load scheme breakdown.';
+          this.schemeBreakdown = null;
+        }
+      });
+  }
+
+  get schemeBreakdownCategories(): Array<{ key: 'all' | 'Equity' | 'Debt' | 'Commodities' | 'Hybrid'; label: string; count: number }> {
+    const schemes = this.schemeBreakdown?.schemes ?? [];
+    const cats: Array<{ key: 'all' | 'Equity' | 'Debt' | 'Commodities' | 'Hybrid'; label: string; count: number }> = [
+      { key: 'all', label: 'All', count: schemes.length }
+    ];
+    for (const key of ['Equity', 'Debt', 'Commodities', 'Hybrid'] as const) {
+      const count = schemes.filter(s => s.assetClass === key).length;
+      if (count > 0) {
+        cats.push({ key, label: key, count });
+      }
+    }
+    return cats;
+  }
+
+  get filteredBreakdownSchemes(): SchemeBreakdownItemDto[] {
+    const schemes = this.schemeBreakdown?.schemes ?? [];
+    const base = this.schemeBreakdownCat === 'all'
+      ? schemes
+      : schemes.filter(s => s.assetClass === this.schemeBreakdownCat);
+
+    const [key] = this.schemeBreakdownSort.split('-');
+    return [...base].sort((a, b) => {
+      switch (key) {
+        case 'return': return b.returnPercent - a.returnPercent;
+        case 'pnl': return b.profitLoss - a.profitLoss;
+        case 'weight': return b.portfolioWeightPercent - a.portfolioWeightPercent;
+        default: return b.currentValue - a.currentValue;
+      }
+    });
+  }
+
+  setSchemeBreakdownCat(cat: 'all' | 'Equity' | 'Debt' | 'Commodities' | 'Hybrid'): void {
+    this.schemeBreakdownCat = cat;
+  }
+
+  isSchemeCompared(schemeCode: string): boolean {
+    return this.compareSchemeCodes.includes(schemeCode);
+  }
+
+  toggleCompareScheme(schemeCode: string, event?: Event): void {
+    event?.stopPropagation();
+    const idx = this.compareSchemeCodes.indexOf(schemeCode);
+    if (idx >= 0) {
+      if (this.compareSchemeCodes.length <= 1) {
+        this.toastr.info('Keep at least one scheme selected for comparison.');
+        return;
+      }
+      this.compareSchemeCodes = this.compareSchemeCodes.filter(c => c !== schemeCode);
+    } else {
+      if (this.compareSchemeCodes.length >= 4) {
+        this.compareSchemeCodes = [...this.compareSchemeCodes.slice(1), schemeCode];
+      } else {
+        this.compareSchemeCodes = [...this.compareSchemeCodes, schemeCode];
+      }
+    }
+
+    if (this.schemeFilter !== 'all') {
+      this.schemeFilter = 'all';
+      this.loadPortfolioHistory();
+      this.loadAssetSplit();
+      this.loadMarketCapSplit();
+    }
+    this.analyseChartMode = 'compare';
+    this.loadSchemeComparison();
+  }
+
+  loadSchemeComparison(): void {
+    const reqId = ++this.compareLoadSeq;
+    this.compareLoading = true;
+    this.compareError = null;
+
+    const p = this.getAnalyseFilterParams();
+    this.familyService
+      .getPortfolioSchemeComparison({
+        investorUserId: p.investorUserId,
+        schemeCodes: this.compareSchemeCodes.length > 0 ? this.compareSchemeCodes : null,
+        fromDate: p.fromDate,
+        toDate: p.toDate
+      })
+      .subscribe({
+        next: (res: PortfolioSchemeComparisonResponseDto) => {
+          if (reqId !== this.compareLoadSeq) return;
+          this.compareLoading = false;
+          this.compareData = res;
+          if (res?.series?.length && this.compareSchemeCodes.length === 0) {
+            this.compareSchemeCodes = res.series.map(s => s.schemeCode);
+          }
+          this.applyCompareRange();
+        },
+        error: () => {
+          if (reqId !== this.compareLoadSeq) return;
+          this.compareLoading = false;
+          this.compareError = 'Failed to load scheme comparison chart.';
+          this.compareData = null;
+          this.visibleCompareDates = [];
+          this.compareSeriesRender = [];
+        }
+      });
   }
 
   loadPortfolioHistory(): void {
@@ -1032,7 +1286,24 @@ export class InvestorComponent implements OnInit {
 
   setAnalyseRange(range: '1M' | '3M' | '6M' | '1Y' | 'All'): void {
     this.selectedAnalyseRange = range;
-    this.applyAnalyseRange();
+    if (this.analyseChartMode === 'compare') {
+      this.applyCompareRange();
+    } else {
+      this.applyAnalyseRange();
+    }
+  }
+
+  private getRangeStartIndex(dates: string[]): number {
+    if (!dates.length || this.selectedAnalyseRange === 'All') return 0;
+    const endDate = this.parseYmd(dates[dates.length - 1]);
+    const monthsBack =
+      this.selectedAnalyseRange === '1M' ? 1
+        : this.selectedAnalyseRange === '3M' ? 3
+          : this.selectedAnalyseRange === '6M' ? 6
+            : 12;
+    const cutoff = this.subtractMonthsClamped(endDate, monthsBack);
+    const idx = dates.findIndex(d => this.parseYmd(d) >= cutoff);
+    return idx >= 0 ? idx : Math.max(0, dates.length - 1);
   }
 
   private applyAnalyseRange(): void {
@@ -1043,21 +1314,162 @@ export class InvestorComponent implements OnInit {
       return;
     }
 
-    let filtered = all;
-    if (this.selectedAnalyseRange !== 'All') {
-      const endDate = this.parseYmd(all[all.length - 1].date);
-      const monthsBack =
-        this.selectedAnalyseRange === '1M' ? 1
-          : this.selectedAnalyseRange === '3M' ? 3
-            : this.selectedAnalyseRange === '6M' ? 6
-              : 12;
-      const cutoff = this.subtractMonthsClamped(endDate, monthsBack);
-      const sliced = all.filter(pt => this.parseYmd(pt.date) >= cutoff);
-      filtered = sliced.length > 0 ? sliced : [all[all.length - 1]];
+    const startIdx = this.getRangeStartIndex(all.map(pt => pt.date));
+    this.visibleHistoryPoints = all.slice(startIdx);
+    this.buildHistoryGeometry(this.visibleHistoryPoints.length - 1);
+  }
+
+  private applyCompareRange(): void {
+    const dates = this.compareData?.dates ?? [];
+    const series = this.compareData?.series ?? [];
+    if (!dates.length || !series.length) {
+      this.visibleCompareDates = [];
+      this.compareSeriesRender = [];
+      this.compareScrubIdx = -1;
+      return;
     }
 
-    this.visibleHistoryPoints = filtered;
-    this.buildHistoryGeometry(filtered.length - 1);
+    const startIdx = this.getRangeStartIndex(dates);
+    const visDates = dates.slice(startIdx);
+    this.visibleCompareDates = visDates;
+
+    const slicedArrays = series.map(s => (s.returnPercents ?? []).slice(startIdx));
+    this.compareVisibleValues = slicedArrays;
+
+    let rawMin = Infinity;
+    let rawMax = -Infinity;
+    for (const arr of slicedArrays) {
+      for (const v of arr) {
+        if (v !== null && v !== undefined && Number.isFinite(v)) {
+          if (v < rawMin) rawMin = v;
+          if (v > rawMax) rawMax = v;
+        }
+      }
+    }
+
+    if (!Number.isFinite(rawMin) || !Number.isFinite(rawMax)) {
+      rawMin = 0;
+      rawMax = 10;
+    }
+
+    const span = rawMax - rawMin;
+    const pad = Math.max(span * 0.14, 2);
+    this.compareMinPct = rawMin - pad;
+    const maxPct = rawMax + pad;
+    this.compareRangePct = Math.max(1, maxPct - this.compareMinPct);
+
+    const W = 860, padL = 16, padR = 16, padT = 28, padB = 242;
+    const n = visDates.length;
+    const toX = (i: number) =>
+      n <= 1 ? (padL + (W - padR)) / 2 : padL + (i / (n - 1)) * (W - padL - padR);
+    const toY = (v: number) =>
+      padB - ((v - this.compareMinPct) / this.compareRangePct) * (padB - padT);
+
+    this.compareZeroY =
+      this.compareMinPct <= 0 && maxPct >= 0
+        ? Number(toY(0).toFixed(1))
+        : null;
+
+    this.compareSeriesRender = series.map((s, sIdx) => {
+      const vals = slicedArrays[sIdx];
+      const parts: string[] = [];
+      let started = false;
+      let endX: number | null = null;
+      let endY: number | null = null;
+
+      for (let i = 0; i < n; i++) {
+        const v = vals[i];
+        if (v === null || v === undefined || !Number.isFinite(v)) {
+          started = false;
+          continue;
+        }
+        const x = Number(toX(i).toFixed(1));
+        const y = Number(toY(v).toFixed(1));
+        parts.push(started ? `L ${x} ${y}` : `M ${x} ${y}`);
+        started = true;
+        endX = x;
+        endY = y;
+      }
+
+      if (parts.length === 1 && endX !== null && endY !== null) {
+        parts.push(`L ${(endX + 0.1).toFixed(1)} ${endY}`);
+      }
+
+      const shortName = s.schemeName.split(' - ')[0].trim();
+      return {
+        schemeCode: s.schemeCode,
+        schemeName: s.schemeName,
+        shortName,
+        color: s.color,
+        path: parts.join(' '),
+        endX,
+        endY,
+        scrubY: endY,
+        latestReturnPercent: s.latestReturnPercent
+      };
+    });
+
+    if (n === 1) {
+      this.compareChartMeta.axisStartLabel = '';
+      this.compareChartMeta.axisMidLabel = this.formatShortDateLabel(visDates[0]);
+      this.compareChartMeta.axisEndLabel = '';
+    } else {
+      this.compareChartMeta.axisStartLabel = this.formatAxisLabel(visDates[0]);
+      this.compareChartMeta.axisMidLabel = this.formatAxisLabel(visDates[Math.floor((n - 1) / 2)]);
+      this.compareChartMeta.axisEndLabel = this.formatAxisLabel(visDates[n - 1]);
+    }
+
+    this.updateCompareScrubIndex(n - 1);
+  }
+
+  private updateCompareScrubIndex(idx: number): void {
+    const n = this.visibleCompareDates.length;
+    if (n === 0) return;
+
+    const clamped = Math.min(Math.max(0, idx), n - 1);
+    this.compareScrubIdx = clamped;
+    const W = 860, padL = 16, padR = 16, padT = 28, padB = 242;
+    const cx = n <= 1 ? (padL + (W - padR)) / 2 : padL + (clamped / (n - 1)) * (W - padL - padR);
+    const toY = (v: number) =>
+      padB - ((v - this.compareMinPct) / this.compareRangePct) * (padB - padT);
+
+    this.compareChartMeta.crosshairX = Number(cx.toFixed(1));
+    this.compareChartMeta.calloutLeftPct = Math.max(16, Math.min(74, (cx / W) * 100));
+
+    for (let sIdx = 0; sIdx < this.compareSeriesRender.length; sIdx++) {
+      const v = this.compareVisibleValues[sIdx]?.[clamped];
+      this.compareSeriesRender[sIdx].scrubY =
+        v !== null && v !== undefined && Number.isFinite(v)
+          ? Number(toY(v).toFixed(1))
+          : null;
+    }
+  }
+
+  get activeCompareDateLabel(): string {
+    if (this.compareScrubIdx < 0 || this.compareScrubIdx >= this.visibleCompareDates.length) {
+      return '';
+    }
+    return this.formatShortDateLabel(this.visibleCompareDates[this.compareScrubIdx]);
+  }
+
+  get activeCompareReadouts(): Array<{ shortName: string; color: string; pct: number | null; currentValue: number | null }> {
+    const series = this.compareData?.series ?? [];
+    const dates = this.compareData?.dates ?? [];
+    if (!series.length || !dates.length || this.compareScrubIdx < 0) return [];
+    const startOffset = Math.max(0, dates.length - this.visibleCompareDates.length);
+    const rawIdx = startOffset + this.compareScrubIdx;
+
+    return series.map((s, idx) => ({
+      shortName: this.compareSeriesRender[idx]?.shortName ?? s.schemeName.split(' - ')[0].trim(),
+      color: s.color,
+      pct: s.returnPercents?.[rawIdx] ?? null,
+      currentValue: s.currentValues?.[rawIdx] ?? null
+    }));
+  }
+
+  formatSignedPercent(pct: number): string {
+    const sign = pct >= 0 ? '+' : '';
+    return `${sign}${pct.toFixed(2)}%`;
   }
 
   private buildHistoryGeometry(activeIdx: number): void {
@@ -1159,19 +1571,31 @@ export class InvestorComponent implements OnInit {
   }
 
   onHistoryPointerLeave(): void {
+    if (this.analyseChartMode === 'compare') {
+      if (this.visibleCompareDates.length > 0) {
+        this.updateCompareScrubIndex(this.visibleCompareDates.length - 1);
+      }
+      return;
+    }
     if (this.visibleHistoryPoints.length > 0) {
       this.updateScrubIndex(this.visibleHistoryPoints.length - 1);
     }
   }
 
   private scrubByClientX(clientX: number, svgEl: Element): void {
-    const n = this.visibleHistoryPoints.length;
+    const n = this.analyseChartMode === 'compare'
+      ? this.visibleCompareDates.length
+      : this.visibleHistoryPoints.length;
     if (n <= 1) return;
     const rect = svgEl.getBoundingClientRect();
     if (rect.width <= 0) return;
     const rel = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
     const idx = Math.round(rel * (n - 1));
-    this.updateScrubIndex(idx);
+    if (this.analyseChartMode === 'compare') {
+      this.updateCompareScrubIndex(idx);
+    } else {
+      this.updateScrubIndex(idx);
+    }
   }
 
   formatRupeeWhole(value: number): string {

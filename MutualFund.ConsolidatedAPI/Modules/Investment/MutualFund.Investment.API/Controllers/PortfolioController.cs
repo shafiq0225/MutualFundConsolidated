@@ -21,6 +21,8 @@ namespace MutualFund.Investment.API.Controllers
         private readonly GetPortfolioHistoryQuery? _getPortfolioHistory;
         private readonly GetPortfolioAssetSplitQuery? _getPortfolioAssetSplit;
         private readonly GetPortfolioMarketCapSplitQuery? _getPortfolioMarketCapSplit;
+        private readonly GetPortfolioSchemeBreakdownQuery? _getPortfolioSchemeBreakdown;
+        private readonly GetPortfolioSchemeComparisonQuery? _getPortfolioSchemeComparison;
 
         public PortfolioController(
             GetPortfolioQuery getPortfolio,
@@ -32,7 +34,9 @@ namespace MutualFund.Investment.API.Controllers
             InvestmentUnitOfWork? uow = null,
             GetPortfolioHistoryQuery? getPortfolioHistory = null,
             GetPortfolioAssetSplitQuery? getPortfolioAssetSplit = null,
-            GetPortfolioMarketCapSplitQuery? getPortfolioMarketCapSplit = null)
+            GetPortfolioMarketCapSplitQuery? getPortfolioMarketCapSplit = null,
+            GetPortfolioSchemeBreakdownQuery? getPortfolioSchemeBreakdown = null,
+            GetPortfolioSchemeComparisonQuery? getPortfolioSchemeComparison = null)
         {
             _getPortfolio = getPortfolio;
             _getFamilyPortfolio = getFamilyPortfolio;
@@ -44,6 +48,8 @@ namespace MutualFund.Investment.API.Controllers
             _getPortfolioHistory = getPortfolioHistory;
             _getPortfolioAssetSplit = getPortfolioAssetSplit;
             _getPortfolioMarketCapSplit = getPortfolioMarketCapSplit;
+            _getPortfolioSchemeBreakdown = getPortfolioSchemeBreakdown;
+            _getPortfolioSchemeComparison = getPortfolioSchemeComparison;
         }
 
         // ── GET /api/portfolio/me ──────────────────────────────────
@@ -315,6 +321,82 @@ namespace MutualFund.Investment.API.Controllers
 
             var result = await _getPortfolioMarketCapSplit.ExecuteAsync(
                 resolvedId, altPan, schemeCode, fromDate, toDate, ct);
+
+            return result.IsSuccess
+                ? Ok(result.Data)
+                : BadRequest(new { message = result.ErrorMessage });
+        }
+
+        /// <summary>
+        /// Scheme-by-scheme portfolio weight, invested, current market value, and return %
+        /// breakdown for the Scheme-wise analysis table.
+        /// </summary>
+        [HttpGet("scheme-breakdown")]
+        [Authorize(Policy = "CanViewInvestorPage")]
+        [ProducesResponseType(typeof(MutualFund.Investment.Application.Portfolio.Dtos.PortfolioSchemeBreakdownResponseDto), StatusCodes.Status200OK)]
+        [ProducesResponseType(StatusCodes.Status403Forbidden)]
+        public async Task<IActionResult> GetPortfolioSchemeBreakdown(
+            [FromQuery] string? investorUserId = null,
+            [FromQuery] DateTime? fromDate = null,
+            [FromQuery] DateTime? toDate = null,
+            CancellationToken ct = default)
+        {
+            if (_navSyncCoordinator != null)
+            {
+                await _navSyncCoordinator.WaitForSyncAsync(TimeSpan.FromSeconds(15), ct);
+            }
+
+            if (!TryResolveInvestorScope(investorUserId, out var resolvedId, out var altPan))
+            {
+                return Forbid();
+            }
+
+            if (_getPortfolioSchemeBreakdown == null)
+            {
+                return StatusCode(StatusCodes.Status500InternalServerError,
+                    new { message = "Portfolio scheme breakdown query unavailable." });
+            }
+
+            var result = await _getPortfolioSchemeBreakdown.ExecuteAsync(
+                resolvedId, altPan, fromDate, toDate, ct);
+
+            return result.IsSuccess
+                ? Ok(result.Data)
+                : BadRequest(new { message = result.ErrorMessage });
+        }
+
+        /// <summary>
+        /// Aligned daily time-series across selected schemes for the Compare Schemes (%) overlay chart.
+        /// </summary>
+        [HttpGet("scheme-comparison")]
+        [Authorize(Policy = "CanViewInvestorPage")]
+        [ProducesResponseType(typeof(MutualFund.Investment.Application.Portfolio.Dtos.PortfolioSchemeComparisonResponseDto), StatusCodes.Status200OK)]
+        [ProducesResponseType(StatusCodes.Status403Forbidden)]
+        public async Task<IActionResult> GetPortfolioSchemeComparison(
+            [FromQuery] string? investorUserId = null,
+            [FromQuery] string? schemeCodes = null,
+            [FromQuery] DateTime? fromDate = null,
+            [FromQuery] DateTime? toDate = null,
+            CancellationToken ct = default)
+        {
+            if (_navSyncCoordinator != null)
+            {
+                await _navSyncCoordinator.WaitForSyncAsync(TimeSpan.FromSeconds(15), ct);
+            }
+
+            if (!TryResolveInvestorScope(investorUserId, out var resolvedId, out var altPan))
+            {
+                return Forbid();
+            }
+
+            if (_getPortfolioSchemeComparison == null)
+            {
+                return StatusCode(StatusCodes.Status500InternalServerError,
+                    new { message = "Portfolio scheme comparison query unavailable." });
+            }
+
+            var result = await _getPortfolioSchemeComparison.ExecuteAsync(
+                resolvedId, altPan, schemeCodes, fromDate, toDate, ct);
 
             return result.IsSuccess
                 ? Ok(result.Data)
