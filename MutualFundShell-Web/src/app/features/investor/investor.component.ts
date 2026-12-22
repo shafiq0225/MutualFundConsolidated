@@ -729,6 +729,7 @@ export class InvestorComponent implements OnInit {
   closeSchemeDetail(): void {
     this.selectedScheme = null;
     this.showDetailView = false;
+    this.schemeFilter = 'all';
     this.ledgerRows = [];
 
     // Defer scroll so Angular re-renders the dashboard view, then bring the
@@ -868,6 +869,7 @@ export class InvestorComponent implements OnInit {
 
   closeAnalyseView(): void {
     this.showAnalyseView = false;
+    this.schemeFilter = 'all';
   }
 
   onAnalyseFiltersChanged(): void {
