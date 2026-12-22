@@ -40,7 +40,9 @@ namespace MutualFund.Investment.Application.Analytics.Queries
             string? investorUserId = null,
             string? alternatePan = null,
             string? schemeCode = null,
-            int? yearsBack = null)
+            int? yearsBack = null,
+            DateTime? fromDate = null,
+            DateTime? toDate = null)
         {
             try
             {
@@ -50,14 +52,16 @@ namespace MutualFund.Investment.Application.Analytics.Queries
                 var hasScheme = !string.IsNullOrWhiteSpace(schemeCode);
                 var hasPeriod = yearsBack is > 0;
 
+                var istToday = DateTime.UtcNow.AddHours(5.5).Date;
+                DateTime? effectiveFromDate = fromDate?.Date ?? (hasPeriod ? istToday.AddYears(-yearsBack!.Value) : null);
+                DateTime? effectiveToExclusive = toDate?.Date.AddDays(1);
+
                 var investorClause = hasInvestor
                     ? "AND (InvestorUserId = @InvestorId OR (@AltPan <> '' AND InvestorUserId = @AltPan))"
                     : string.Empty;
                 var schemeClause = hasScheme ? "AND SchemeCode = @SchemeCode" : string.Empty;
-                var periodClause = hasPeriod ? "AND OrderDate >= @FromDate" : string.Empty;
-
-                var istToday = DateTime.UtcNow.AddHours(5.5).Date;
-                var fromDate = hasPeriod ? istToday.AddYears(-yearsBack!.Value) : (DateTime?)null;
+                var fromClause = effectiveFromDate.HasValue ? "AND OrderDate >= @FromDate" : string.Empty;
+                var toClause = effectiveToExclusive.HasValue ? "AND OrderDate < @ToDateExclusive" : string.Empty;
 
                 using var conn = new MySqlConnection(_connString);
                 await conn.OpenAsync();
@@ -76,14 +80,16 @@ namespace MutualFund.Investment.Application.Analytics.Queries
                     WHERE Status = 'Active'
                       {investorClause}
                       {schemeClause}
-                      {periodClause}
+                      {fromClause}
+                      {toClause}
                     ORDER BY OrderDate ASC",
                     new
                     {
                         InvestorId = investorUserId ?? string.Empty,
                         AltPan = alternatePan ?? string.Empty,
                         SchemeCode = schemeCode ?? string.Empty,
-                        FromDate = fromDate
+                        FromDate = effectiveFromDate,
+                        ToDateExclusive = effectiveToExclusive
                     })).ToList();
 
                 var dto = new XirrResponseDto();

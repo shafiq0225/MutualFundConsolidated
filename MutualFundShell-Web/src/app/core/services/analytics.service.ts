@@ -42,7 +42,9 @@ export class AnalyticsService {
 
   getXirr(
     investorUserId?: string | null,
-    yearsBack?: number | null
+    yearsBack?: number | null,
+    fromDate?: string | null,
+    toDate?: string | null
   ): Observable<XirrResponseDto> {
     let params = new HttpParams();
     if (investorUserId && investorUserId !== 'all' && investorUserId !== 'family') {
@@ -50,6 +52,12 @@ export class AnalyticsService {
     }
     if (yearsBack && yearsBack > 0) {
       params = params.set('yearsBack', yearsBack.toString());
+    }
+    if (fromDate) {
+      params = params.set('fromDate', fromDate);
+    }
+    if (toDate) {
+      params = params.set('toDate', toDate);
     }
     return this.http.get<XirrResponseDto>(`${this.api}/xirr`, { params });
   }

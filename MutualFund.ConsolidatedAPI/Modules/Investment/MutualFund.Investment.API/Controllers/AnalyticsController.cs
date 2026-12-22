@@ -72,7 +72,9 @@ namespace MutualFund.Investment.API.Controllers
         public async Task<IActionResult> GetXirr(
             [FromQuery] string? investorUserId = null,
             [FromQuery] string? schemeCode = null,
-            [FromQuery] int? yearsBack = null)
+            [FromQuery] int? yearsBack = null,
+            [FromQuery] DateTime? fromDate = null,
+            [FromQuery] DateTime? toDate = null)
         {
             if (_navSyncCoordinator != null)
             {
@@ -85,7 +87,8 @@ namespace MutualFund.Investment.API.Controllers
 
             var result = await _xirrQuery.ExecuteAsync(
                 resolvedId, altPan, schemeCode,
-                yearsBack is > 0 and <= 50 ? yearsBack : null);
+                yearsBack is > 0 and <= 50 ? yearsBack : null,
+                fromDate, toDate);
             if (!result.IsSuccess)
                 return BadRequest(new { error = result.ErrorMessage });
 

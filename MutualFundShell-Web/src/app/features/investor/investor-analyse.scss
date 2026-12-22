@@ -92,6 +92,20 @@
   padding: 4px 10px;
 }
 
+.analyse-xirr-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+
+  strong {
+    font-family: 'IBM Plex Mono', ui-monospace, monospace;
+    font-variant-numeric: tabular-nums;
+
+    &.gain { color: #2F6F62; }
+    &.loss { color: #9C3B26; }
+  }
+}
+
 .analyse-card {
   background: #FFFFFF;
   border: 1px solid #EAE3D5;
@@ -880,6 +894,7 @@
 
   &.gain { color: #2F6F62; }
   &.loss { color: #9C3B26; }
+  &.sb-muted { color: #6B6455; }
 }
 
 .sb-focus-btn {
@@ -941,8 +956,8 @@
 
 .sb-mobile-metrics {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 8px;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px 12px;
   margin-bottom: 10px;
 
   > div {
