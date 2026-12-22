@@ -19,6 +19,8 @@ namespace MutualFund.Investment.API.Controllers
         private readonly IDateHelper? _dateHelper;
         private readonly InvestmentUnitOfWork? _uow;
         private readonly GetPortfolioHistoryQuery? _getPortfolioHistory;
+        private readonly GetPortfolioAssetSplitQuery? _getPortfolioAssetSplit;
+        private readonly GetPortfolioMarketCapSplitQuery? _getPortfolioMarketCapSplit;
 
         public PortfolioController(
             GetPortfolioQuery getPortfolio,
@@ -28,7 +30,9 @@ namespace MutualFund.Investment.API.Controllers
             NavSyncCoordinator? navSyncCoordinator = null,
             IDateHelper? dateHelper = null,
             InvestmentUnitOfWork? uow = null,
-            GetPortfolioHistoryQuery? getPortfolioHistory = null)
+            GetPortfolioHistoryQuery? getPortfolioHistory = null,
+            GetPortfolioAssetSplitQuery? getPortfolioAssetSplit = null,
+            GetPortfolioMarketCapSplitQuery? getPortfolioMarketCapSplit = null)
         {
             _getPortfolio = getPortfolio;
             _getFamilyPortfolio = getFamilyPortfolio;
@@ -38,6 +42,8 @@ namespace MutualFund.Investment.API.Controllers
             _dateHelper = dateHelper;
             _uow = uow;
             _getPortfolioHistory = getPortfolioHistory;
+            _getPortfolioAssetSplit = getPortfolioAssetSplit;
+            _getPortfolioMarketCapSplit = getPortfolioMarketCapSplit;
         }
 
         // ── GET /api/portfolio/me ──────────────────────────────────
@@ -230,6 +236,84 @@ namespace MutualFund.Investment.API.Controllers
             }
 
             var result = await _getPortfolioHistory.ExecuteAsync(
+                resolvedId, altPan, schemeCode, fromDate, toDate, ct);
+
+            return result.IsSuccess
+                ? Ok(result.Data)
+                : BadRequest(new { message = result.ErrorMessage });
+        }
+
+        /// <summary>
+        /// Asset-class allocation breakdown (Equity / Debt / Commodities / Hybrid)
+        /// weighted by folio-aggregated current market value for the Analyse view.
+        /// </summary>
+        [HttpGet("asset-split")]
+        [Authorize(Policy = "CanViewInvestorPage")]
+        [ProducesResponseType(typeof(MutualFund.Investment.Application.Portfolio.Dtos.PortfolioAssetSplitResponseDto), StatusCodes.Status200OK)]
+        [ProducesResponseType(StatusCodes.Status403Forbidden)]
+        public async Task<IActionResult> GetPortfolioAssetSplit(
+            [FromQuery] string? investorUserId = null,
+            [FromQuery] string? schemeCode = null,
+            [FromQuery] DateTime? fromDate = null,
+            [FromQuery] DateTime? toDate = null,
+            CancellationToken ct = default)
+        {
+            if (_navSyncCoordinator != null)
+            {
+                await _navSyncCoordinator.WaitForSyncAsync(TimeSpan.FromSeconds(15), ct);
+            }
+
+            if (!TryResolveInvestorScope(investorUserId, out var resolvedId, out var altPan))
+            {
+                return Forbid();
+            }
+
+            if (_getPortfolioAssetSplit == null)
+            {
+                return StatusCode(StatusCodes.Status500InternalServerError,
+                    new { message = "Portfolio asset split query unavailable." });
+            }
+
+            var result = await _getPortfolioAssetSplit.ExecuteAsync(
+                resolvedId, altPan, schemeCode, fromDate, toDate, ct);
+
+            return result.IsSuccess
+                ? Ok(result.Data)
+                : BadRequest(new { message = result.ErrorMessage });
+        }
+
+        /// <summary>
+        /// Market capitalization allocation (Large Cap / Mid Cap / Small Cap)
+        /// across the Equity sleeve for the Portfolio Analyse view.
+        /// </summary>
+        [HttpGet("market-cap-split")]
+        [Authorize(Policy = "CanViewInvestorPage")]
+        [ProducesResponseType(typeof(MutualFund.Investment.Application.Portfolio.Dtos.PortfolioMarketCapSplitResponseDto), StatusCodes.Status200OK)]
+        [ProducesResponseType(StatusCodes.Status403Forbidden)]
+        public async Task<IActionResult> GetPortfolioMarketCapSplit(
+            [FromQuery] string? investorUserId = null,
+            [FromQuery] string? schemeCode = null,
+            [FromQuery] DateTime? fromDate = null,
+            [FromQuery] DateTime? toDate = null,
+            CancellationToken ct = default)
+        {
+            if (_navSyncCoordinator != null)
+            {
+                await _navSyncCoordinator.WaitForSyncAsync(TimeSpan.FromSeconds(15), ct);
+            }
+
+            if (!TryResolveInvestorScope(investorUserId, out var resolvedId, out var altPan))
+            {
+                return Forbid();
+            }
+
+            if (_getPortfolioMarketCapSplit == null)
+            {
+                return StatusCode(StatusCodes.Status500InternalServerError,
+                    new { message = "Portfolio market cap split query unavailable." });
+            }
+
+            var result = await _getPortfolioMarketCapSplit.ExecuteAsync(
                 resolvedId, altPan, schemeCode, fromDate, toDate, ct);
 
             return result.IsSuccess

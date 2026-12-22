@@ -5,8 +5,17 @@ import { environment } from '../../../environments/environment';
 import {
   FamilyOverviewDto,
   MemberHoldingsDto,
-  PortfolioHistoryResponseDto
+  PortfolioAssetSplitResponseDto,
+  PortfolioHistoryResponseDto,
+  PortfolioMarketCapSplitResponseDto
 } from '../models/family-portfolio.model';
+
+export interface PortfolioFilterParams {
+  investorUserId?: string | null;
+  schemeCode?: string | null;
+  fromDate?: string | null;
+  toDate?: string | null;
+}
 
 @Injectable({ providedIn: 'root' })
 export class FamilyPortfolioService {
@@ -15,12 +24,28 @@ export class FamilyPortfolioService {
 
   constructor(private http: HttpClient) {}
 
-  getPortfolioHistory(params?: {
-    investorUserId?: string | null;
-    schemeCode?: string | null;
-    fromDate?: string | null;
-    toDate?: string | null;
-  }): Observable<PortfolioHistoryResponseDto> {
+  getPortfolioHistory(params?: PortfolioFilterParams): Observable<PortfolioHistoryResponseDto> {
+    const qs = this.buildPortfolioQuery(params);
+    return this.http.get<PortfolioHistoryResponseDto>(
+      `${environment.apiUrl}/api/portfolio/history${qs ? '?' + qs : ''}`
+    );
+  }
+
+  getPortfolioAssetSplit(params?: PortfolioFilterParams): Observable<PortfolioAssetSplitResponseDto> {
+    const qs = this.buildPortfolioQuery(params);
+    return this.http.get<PortfolioAssetSplitResponseDto>(
+      `${environment.apiUrl}/api/portfolio/asset-split${qs ? '?' + qs : ''}`
+    );
+  }
+
+  getPortfolioMarketCapSplit(params?: PortfolioFilterParams): Observable<PortfolioMarketCapSplitResponseDto> {
+    const qs = this.buildPortfolioQuery(params);
+    return this.http.get<PortfolioMarketCapSplitResponseDto>(
+      `${environment.apiUrl}/api/portfolio/market-cap-split${qs ? '?' + qs : ''}`
+    );
+  }
+
+  private buildPortfolioQuery(params?: PortfolioFilterParams): string {
     const query = new URLSearchParams();
     if (params?.investorUserId && params.investorUserId !== 'all' && params.investorUserId !== 'family') {
       query.set('investorUserId', params.investorUserId);
@@ -34,10 +59,7 @@ export class FamilyPortfolioService {
     if (params?.toDate) {
       query.set('toDate', params.toDate);
     }
-    const qs = query.toString();
-    return this.http.get<PortfolioHistoryResponseDto>(
-      `${environment.apiUrl}/api/portfolio/history${qs ? '?' + qs : ''}`
-    );
+    return query.toString();
   }
 
   getOverview(): Observable<FamilyOverviewDto> {
