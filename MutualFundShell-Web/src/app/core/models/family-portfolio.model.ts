@@ -104,3 +104,40 @@ export interface PortfolioHistoryResponseDto {
   pointCount: number;
   points: PortfolioHistoryPointDto[];
 }
+
+export interface AssetSplitItemDto {
+  assetClass: string;
+  investedAmount: number;
+  currentValue: number;
+  profitLoss: number;
+  returnPercent: number;
+  allocationPercent: number;
+  schemeCount: number;
+  color: string;
+}
+
+export interface PortfolioAssetSplitResponseDto {
+  totalInvested: number;
+  totalCurrentValue: number;
+  totalProfitLoss: number;
+  overallReturnPercent: number;
+  totalSchemes: number;
+  items: AssetSplitItemDto[];
+}
+
+export interface MarketCapSplitItemDto {
+  marketCap: string;
+  estimatedValue: number;
+  allocationPercent: number;
+  contributingSchemes: number;
+  color: string;
+}
+
+export interface PortfolioMarketCapSplitResponseDto {
+  equityTotalInvested: number;
+  equityTotalCurrentValue: number;
+  totalPortfolioCurrentValue: number;
+  equitySharePercent: number;
+  equitySchemeCount: number;
+  items: MarketCapSplitItemDto[];
+}

@@ -15,7 +15,11 @@ import {
   HoldingCardDto,
   QuickReturnDto,
   PortfolioHistoryPointDto,
-  PortfolioHistoryResponseDto
+  PortfolioHistoryResponseDto,
+  AssetSplitItemDto,
+  PortfolioAssetSplitResponseDto,
+  MarketCapSplitItemDto,
+  PortfolioMarketCapSplitResponseDto
 } from '../../core/models/family-portfolio.model';
 import { HoldingDto } from '../../core/models/holding.model';
 import { AuthFamilyMemberDto } from '../../core/models/auth-family.model';
@@ -90,6 +94,15 @@ type OwnedHoldingCard = HoldingCardDto & {
   investorName: string;
 };
 
+interface AnalyseDonutSegment {
+  label: string;
+  value: number;
+  percent: number;
+  color: string;
+  dasharray: string;
+  dashoffset: number;
+}
+
 @Component({
   selector: 'app-investor',
   standalone: true,
@@ -114,7 +127,7 @@ export class InvestorComponent implements OnInit {
     const changed = this._selectedUserId !== val;
     this._selectedUserId = val;
     if (changed && this.showAnalyseView) {
-      this.loadPortfolioHistory();
+      this.loadAnalyseData();
     }
   }
 
@@ -166,6 +179,24 @@ export class InvestorComponent implements OnInit {
   private historyMinV = 0;
   private historyRangeV = 1;
   private historyLoadSeq = 0;
+
+  // Asset split (feature #2)
+  assetSplitLoading = false;
+  assetSplitError: string | null = null;
+  assetSplit: PortfolioAssetSplitResponseDto | null = null;
+  assetDonutSegments: AnalyseDonutSegment[] = [];
+  hoveredAssetClass: string | null = null;
+  pinnedAssetClass: string | null = null;
+  private assetSplitLoadSeq = 0;
+
+  // Market cap split (feature #3)
+  mcapSplitLoading = false;
+  mcapSplitError: string | null = null;
+  mcapSplit: PortfolioMarketCapSplitResponseDto | null = null;
+  mcapDonutSegments: AnalyseDonutSegment[] = [];
+  hoveredMarketCap: string | null = null;
+  pinnedMarketCap: string | null = null;
+  private mcapSplitLoadSeq = 0;
 
   // Instant hover tooltip state
   activeTooltip: { label: string; value: string; color: string; x: number; y: number } | null = null;
@@ -608,7 +639,7 @@ export class InvestorComponent implements OnInit {
   onSchemeFilterChange(val: string): void {
     this.schemeFilter = val;
     if (this.showAnalyseView) {
-      this.loadPortfolioHistory();
+      this.loadAnalyseData();
     }
     if (this.showDetailView) {
       if (val === 'all') {
@@ -753,7 +784,7 @@ export class InvestorComponent implements OnInit {
     this.dateFrom = null;
     this.dateTo = null;
     if (this.showAnalyseView) {
-      this.loadPortfolioHistory();
+      this.loadAnalyseData();
     }
   }
 
@@ -780,7 +811,7 @@ export class InvestorComponent implements OnInit {
     this.selectedScheme = null;
     this.ledgerRows = [];
     this.showAnalyseView = true;
-    this.loadPortfolioHistory();
+    this.loadAnalyseData();
     setTimeout(() => {
       const wrap = document.querySelector('.wrap');
       if (wrap) {
@@ -795,27 +826,36 @@ export class InvestorComponent implements OnInit {
 
   onAnalyseFiltersChanged(): void {
     if (this.showAnalyseView) {
-      this.loadPortfolioHistory();
+      this.loadAnalyseData();
     }
   }
 
-  loadPortfolioHistory(): void {
+  private getAnalyseFilterParams() {
     const selectedSchemeCode =
       this.schemeFilter !== 'all'
         ? (this.schemeCards.find(c => c.schemeName === this.schemeFilter)?.schemeCode ?? null)
         : null;
+    return {
+      investorUserId: this.selectedUserId,
+      schemeCode: selectedSchemeCode,
+      fromDate: this.dateFrom,
+      toDate: this.dateTo
+    };
+  }
 
+  loadAnalyseData(): void {
+    this.loadPortfolioHistory();
+    this.loadAssetSplit();
+    this.loadMarketCapSplit();
+  }
+
+  loadPortfolioHistory(): void {
     const reqId = ++this.historyLoadSeq;
     this.analyseLoading = true;
     this.analyseError = null;
 
     this.familyService
-      .getPortfolioHistory({
-        investorUserId: this.selectedUserId,
-        schemeCode: selectedSchemeCode,
-        fromDate: this.dateFrom,
-        toDate: this.dateTo
-      })
+      .getPortfolioHistory(this.getAnalyseFilterParams())
       .subscribe({
         next: (res: PortfolioHistoryResponseDto) => {
           if (reqId !== this.historyLoadSeq) return;
@@ -833,6 +873,161 @@ export class InvestorComponent implements OnInit {
           this.activeHistoryPoint = null;
         }
       });
+  }
+
+  loadAssetSplit(): void {
+    const reqId = ++this.assetSplitLoadSeq;
+    this.assetSplitLoading = true;
+    this.assetSplitError = null;
+    this.hoveredAssetClass = null;
+    this.pinnedAssetClass = null;
+
+    this.familyService
+      .getPortfolioAssetSplit(this.getAnalyseFilterParams())
+      .subscribe({
+        next: (res: PortfolioAssetSplitResponseDto) => {
+          if (reqId !== this.assetSplitLoadSeq) return;
+          this.assetSplitLoading = false;
+          this.assetSplit = res;
+          this.assetDonutSegments = this.buildSplitDonutSegments(
+            (res?.items ?? []).map(i => ({
+              label: i.assetClass,
+              value: i.currentValue,
+              percent: i.allocationPercent,
+              color: i.color
+            }))
+          );
+        },
+        error: () => {
+          if (reqId !== this.assetSplitLoadSeq) return;
+          this.assetSplitLoading = false;
+          this.assetSplitError = 'Failed to load asset split breakdown.';
+          this.assetSplit = null;
+          this.assetDonutSegments = [];
+        }
+      });
+  }
+
+  get activeAssetClass(): string | null {
+    return this.hoveredAssetClass ?? this.pinnedAssetClass;
+  }
+
+  get assetDonutCenter(): { label: string; value: string; pct: string } {
+    const active = this.activeAssetClass;
+    if (active && this.assetSplit?.items) {
+      const match = this.assetSplit.items.find(i => i.assetClass === active);
+      if (match) {
+        return {
+          label: match.assetClass,
+          value: this.formatRupeeWhole(match.currentValue),
+          pct: `${match.allocationPercent.toFixed(2)}%`
+        };
+      }
+    }
+    return {
+      label: 'Total Value',
+      value: this.formatRupeeWhole(this.assetSplit?.totalCurrentValue ?? 0),
+      pct: ''
+    };
+  }
+
+  onAssetHover(assetClass: string | null): void {
+    this.hoveredAssetClass = assetClass;
+  }
+
+  toggleAssetSelection(assetClass: string): void {
+    this.pinnedAssetClass = this.pinnedAssetClass === assetClass ? null : assetClass;
+  }
+
+  loadMarketCapSplit(): void {
+    const reqId = ++this.mcapSplitLoadSeq;
+    this.mcapSplitLoading = true;
+    this.mcapSplitError = null;
+    this.hoveredMarketCap = null;
+    this.pinnedMarketCap = null;
+
+    this.familyService
+      .getPortfolioMarketCapSplit(this.getAnalyseFilterParams())
+      .subscribe({
+        next: (res: PortfolioMarketCapSplitResponseDto) => {
+          if (reqId !== this.mcapSplitLoadSeq) return;
+          this.mcapSplitLoading = false;
+          this.mcapSplit = res;
+          this.mcapDonutSegments = this.buildSplitDonutSegments(
+            (res?.items ?? []).map(i => ({
+              label: i.marketCap,
+              value: i.estimatedValue,
+              percent: i.allocationPercent,
+              color: i.color
+            }))
+          );
+        },
+        error: () => {
+          if (reqId !== this.mcapSplitLoadSeq) return;
+          this.mcapSplitLoading = false;
+          this.mcapSplitError = 'Failed to load market cap split breakdown.';
+          this.mcapSplit = null;
+          this.mcapDonutSegments = [];
+        }
+      });
+  }
+
+  get activeMarketCap(): string | null {
+    return this.hoveredMarketCap ?? this.pinnedMarketCap;
+  }
+
+  get mcapDonutCenter(): { label: string; value: string; pct: string } {
+    const active = this.activeMarketCap;
+    if (active && this.mcapSplit?.items) {
+      const match = this.mcapSplit.items.find(i => i.marketCap === active);
+      if (match) {
+        return {
+          label: match.marketCap,
+          value: this.formatRupeeWhole(match.estimatedValue),
+          pct: `${match.allocationPercent.toFixed(2)}%`
+        };
+      }
+    }
+    return {
+      label: 'Equity Base',
+      value: this.formatRupeeWhole(this.mcapSplit?.equityTotalCurrentValue ?? 0),
+      pct: ''
+    };
+  }
+
+  onMarketCapHover(marketCap: string | null): void {
+    this.hoveredMarketCap = marketCap;
+  }
+
+  toggleMarketCapSelection(marketCap: string): void {
+    this.pinnedMarketCap = this.pinnedMarketCap === marketCap ? null : marketCap;
+  }
+
+  private buildSplitDonutSegments(
+    items: Array<{ label: string; value: number; percent: number; color: string }>
+  ): AnalyseDonutSegment[] {
+    if (!items.length) return [];
+    const r = 68;
+    const circ = 2 * Math.PI * r;
+    const baseGap = items.length > 1 ? 2.5 : 0;
+    let offset = 0;
+
+    return items.map(item => {
+      const pct = Math.max(0, Math.min(100, item.percent || 0));
+      const len = circ * (pct / 100);
+      const effectiveGap = len > 4 ? baseGap : 0;
+      const arcLen = Math.max(0, len - effectiveGap);
+      const seg: AnalyseDonutSegment = {
+        label: item.label,
+        value: item.value,
+        percent: pct,
+        color: item.color || '#5C6EA8',
+        dasharray: `${arcLen.toFixed(2)} ${(circ - arcLen).toFixed(2)}`,
+        dashoffset: Number((-offset).toFixed(2))
+      };
+      offset += len;
+      return seg;
+    });
   }
 
   setAnalyseRange(range: '1M' | '3M' | '6M' | '1Y' | 'All'): void {
@@ -1036,7 +1231,7 @@ export class InvestorComponent implements OnInit {
         this.toastr.success('Snapshot triggered successfully.');
         this.loadAll();
         if (this.showAnalyseView) {
-          this.loadPortfolioHistory();
+          this.loadAnalyseData();
         }
       },
       error: () => {

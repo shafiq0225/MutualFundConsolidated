@@ -3,6 +3,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using MutualFund.Investment.Application.Analytics.Dtos;
 using MutualFund.Investment.Application.Portfolio.Dtos;
+using MutualFund.Investment.Application.Portfolio.Helpers;
 using MutualFund.Investment.Domain.Common;
 using MySqlConnector;
 
@@ -473,35 +474,7 @@ namespace MutualFund.Investment.Application.Analytics.Queries
         }
 
         private static (string DetailCategory, string GroupCategory) ClassifyScheme(string schemeName)
-        {
-            var s = (schemeName ?? string.Empty).ToLowerInvariant();
-            if (s.Contains("elss") || s.Contains("tax saver"))
-                return ("Tax Saver - ELSS (80C)", "Tax Saver - ELSS (80C)");
-
-            if (s.Contains("gold") && s.Contains("silver"))
-                return ("Commodities - Gold & Silver", "Commodities & Precious Metals");
-            if (s.Contains("gold") && s.Contains("etf"))
-                return ("Commodities - Gold ETF", "Commodities & Precious Metals");
-            if (s.Contains("gold") || s.Contains("silver"))
-                return ("Commodities - Gold", "Commodities & Precious Metals");
-
-            if (s.Contains("debt") || s.Contains("bond") || s.Contains("liquid") || s.Contains("gilt") || s.Contains("psu") || s.Contains("income"))
-                return (s.Contains("psu") ? "Debt - Banking & PSU" : "Debt & Fixed Income", "Debt & Fixed Income");
-
-            if (s.Contains("hybrid") || s.Contains("balance"))
-                return ("Hybrid", "Hybrid");
-
-            if (s.Contains("midcap") || s.Contains("mid cap"))
-                return ("Equity - Mid Cap", "Equity (Mid Cap & Multi Cap)");
-            if (s.Contains("multi cap") || s.Contains("multicap"))
-                return ("Equity - Multi Cap", "Equity (Mid Cap & Multi Cap)");
-            if (s.Contains("small cap") || s.Contains("smallcap"))
-                return ("Equity - Small Cap", "Equity (Mid Cap & Multi Cap)");
-            if (s.Contains("large cap") || s.Contains("largecap"))
-                return ("Equity - Large Cap", "Equity (Mid Cap & Multi Cap)");
-
-            return ("Equity", "Equity (Mid Cap & Multi Cap)");
-        }
+            => SchemeAssetClassifier.Classify(schemeName);
 
         private class OrderRow
         {

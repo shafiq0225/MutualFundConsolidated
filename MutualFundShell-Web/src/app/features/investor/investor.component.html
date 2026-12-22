@@ -224,6 +224,191 @@
         </ng-container>
       </div>
     </section>
+
+    <!-- SECTION 2 & 3: ASSET SPLIT + MARKET CAP SPLIT SIDE BY SIDE -->
+    <div class="analyse-split-grid">
+
+      <!-- FEATURE #2: ASSET SPLIT -->
+      <section class="split-card">
+        <div class="split-card-head">
+          <div>
+            <h2 class="split-card-title">Asset split</h2>
+            <p class="split-card-sub">Distribution across asset classes by current value</p>
+          </div>
+          <span class="analyse-badge" *ngIf="assetSplit && !assetSplitLoading">
+            {{ assetSplit.totalSchemes }} {{ assetSplit.totalSchemes === 1 ? 'scheme' : 'schemes' }}
+          </span>
+        </div>
+
+        <div class="split-card-body">
+          <div class="analyse-state split-state" *ngIf="assetSplitLoading">
+            <div class="analyse-spinner"></div>
+            <span>Calculating asset allocation…</span>
+          </div>
+
+          <div class="analyse-state analyse-error split-state" *ngIf="!assetSplitLoading && assetSplitError">
+            <span>{{ assetSplitError }}</span>
+            <button type="button" class="analyse-retry-btn" (click)="loadAssetSplit()">Retry</button>
+          </div>
+
+          <div class="analyse-state split-state" *ngIf="!assetSplitLoading && !assetSplitError && (!assetSplit || assetSplit.items.length === 0)">
+            <span>No holdings match the active Member, Scheme, or Order Date Range filter.</span>
+          </div>
+
+          <ng-container *ngIf="!assetSplitLoading && !assetSplitError && assetSplit && assetSplit.items.length > 0">
+            <div class="split-donut-zone">
+              <div class="split-donut-stage">
+                <svg width="184" height="184" viewBox="0 0 184 184" class="split-donut-svg">
+                  <circle cx="92" cy="92" r="68" fill="none" stroke="#EAE3D5" stroke-width="26"></circle>
+                  <circle
+                    *ngFor="let seg of assetDonutSegments"
+                    cx="92"
+                    cy="92"
+                    r="68"
+                    fill="none"
+                    class="split-donut-arc"
+                    [class.dimmed]="activeAssetClass !== null && activeAssetClass !== seg.label"
+                    [attr.stroke]="seg.color"
+                    [attr.stroke-width]="activeAssetClass === seg.label ? 30 : 26"
+                    [attr.stroke-dasharray]="seg.dasharray"
+                    [attr.stroke-dashoffset]="seg.dashoffset"
+                    transform="rotate(-90 92 92)"
+                    (mouseenter)="onAssetHover(seg.label)"
+                    (mouseleave)="onAssetHover(null)"
+                    (click)="toggleAssetSelection(seg.label)">
+                  </circle>
+                </svg>
+                <div class="split-donut-center" *ngIf="assetDonutCenter as ctr">
+                  <span class="split-center-label">{{ ctr.label }}</span>
+                  <span class="split-center-value">{{ ctr.value }}</span>
+                  <span class="split-center-pct" *ngIf="ctr.pct">{{ ctr.pct }}</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="split-table-wrap">
+              <div class="split-table-head">
+                <span>Asset class</span>
+                <span>Allocation %</span>
+              </div>
+              <div class="split-table-body">
+                <div
+                  *ngFor="let item of assetSplit.items"
+                  class="split-table-row"
+                  [class.active]="activeAssetClass === item.assetClass"
+                  (mouseenter)="onAssetHover(item.assetClass)"
+                  (mouseleave)="onAssetHover(null)"
+                  (click)="toggleAssetSelection(item.assetClass)">
+                  <div class="split-row-left">
+                    <span class="split-color-bar" [style.background]="item.color"></span>
+                    <div class="split-row-meta">
+                      <span class="split-class-name">{{ item.assetClass }}</span>
+                      <span class="split-scheme-count">{{ item.schemeCount }} {{ item.schemeCount === 1 ? 'scheme' : 'schemes' }}</span>
+                    </div>
+                  </div>
+                  <div class="split-row-right">
+                    <span class="split-val-text">{{ formatRupeeWhole(item.currentValue) }}</span>
+                    <span class="split-pct-text">{{ item.allocationPercent.toFixed(2) }}%</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </ng-container>
+        </div>
+      </section>
+
+      <!-- FEATURE #3: MARKET CAP SPLIT -->
+      <section class="split-card">
+        <div class="split-card-head">
+          <div>
+            <h2 class="split-card-title">Market cap split</h2>
+            <p class="split-card-sub">Equity allocation by Large, Mid &amp; Small cap exposure</p>
+          </div>
+          <span class="analyse-badge mcap-badge" *ngIf="mcapSplit && !mcapSplitLoading">
+            {{ mcapSplit.equitySchemeCount > 0 ? ('Equity sleeve · ' + mcapSplit.equitySchemeCount) : 'Equity sleeve' }}
+          </span>
+        </div>
+
+        <div class="split-card-body">
+          <div class="analyse-state split-state" *ngIf="mcapSplitLoading">
+            <div class="analyse-spinner"></div>
+            <span>Calculating market cap split…</span>
+          </div>
+
+          <div class="analyse-state analyse-error split-state" *ngIf="!mcapSplitLoading && mcapSplitError">
+            <span>{{ mcapSplitError }}</span>
+            <button type="button" class="analyse-retry-btn" (click)="loadMarketCapSplit()">Retry</button>
+          </div>
+
+          <div class="analyse-state split-state" *ngIf="!mcapSplitLoading && !mcapSplitError && (!mcapSplit || mcapSplit.items.length === 0)">
+            <span>No equity holdings in the active selection (Market cap split applies to Equity funds).</span>
+          </div>
+
+          <ng-container *ngIf="!mcapSplitLoading && !mcapSplitError && mcapSplit && mcapSplit.items.length > 0">
+            <div class="split-donut-zone">
+              <div class="split-donut-stage">
+                <svg width="184" height="184" viewBox="0 0 184 184" class="split-donut-svg">
+                  <circle cx="92" cy="92" r="68" fill="none" stroke="#EAE3D5" stroke-width="26"></circle>
+                  <circle
+                    *ngFor="let seg of mcapDonutSegments"
+                    cx="92"
+                    cy="92"
+                    r="68"
+                    fill="none"
+                    class="split-donut-arc"
+                    [class.dimmed]="activeMarketCap !== null && activeMarketCap !== seg.label"
+                    [attr.stroke]="seg.color"
+                    [attr.stroke-width]="activeMarketCap === seg.label ? 30 : 26"
+                    [attr.stroke-dasharray]="seg.dasharray"
+                    [attr.stroke-dashoffset]="seg.dashoffset"
+                    transform="rotate(-90 92 92)"
+                    (mouseenter)="onMarketCapHover(seg.label)"
+                    (mouseleave)="onMarketCapHover(null)"
+                    (click)="toggleMarketCapSelection(seg.label)">
+                  </circle>
+                </svg>
+                <div class="split-donut-center" *ngIf="mcapDonutCenter as ctr">
+                  <span class="split-center-label">{{ ctr.label }}</span>
+                  <span class="split-center-value">{{ ctr.value }}</span>
+                  <span class="split-center-pct" *ngIf="ctr.pct">{{ ctr.pct }}</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="split-table-wrap">
+              <div class="split-table-head">
+                <span>Market cap</span>
+                <span>Allocation %</span>
+              </div>
+              <div class="split-table-body">
+                <div
+                  *ngFor="let item of mcapSplit.items"
+                  class="split-table-row"
+                  [class.active]="activeMarketCap === item.marketCap"
+                  (mouseenter)="onMarketCapHover(item.marketCap)"
+                  (mouseleave)="onMarketCapHover(null)"
+                  (click)="toggleMarketCapSelection(item.marketCap)">
+                  <div class="split-row-left">
+                    <span class="split-color-bar" [style.background]="item.color"></span>
+                    <div class="split-row-meta">
+                      <span class="split-class-name">{{ item.marketCap }}</span>
+                      <span class="split-scheme-count">{{ item.contributingSchemes }} {{ item.contributingSchemes === 1 ? 'scheme' : 'schemes' }}</span>
+                    </div>
+                  </div>
+                  <div class="split-row-right">
+                    <span class="split-val-text">{{ formatRupeeWhole(item.estimatedValue) }}</span>
+                    <span class="split-pct-text">{{ item.allocationPercent.toFixed(2) }}%</span>
+                  </div>
+                </div>
+              </div>
+              <div class="split-footnote">
+                Estimated across the Equity sleeve ({{ mcapSplit.equitySharePercent.toFixed(2) }}% of portfolio) using scheme market-cap portfolio weights.
+              </div>
+            </div>
+          </ng-container>
+        </div>
+      </section>
+    </div>
   </div>
 
   <!-- ===================== DASHBOARD VIEW ===================== -->
