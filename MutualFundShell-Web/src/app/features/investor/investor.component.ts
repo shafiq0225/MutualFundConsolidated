@@ -9,6 +9,8 @@ import { FamilyPortfolioService } from '../../core/services/family-portfolio.ser
 import { HoldingsService } from '../../core/services/holdings.service';
 import { AuthFamilyService } from '../../core/services/auth-family.service';
 import { AuthService } from '../../core/services/auth.service';
+import { AnalyticsService } from '../../core/services/analytics.service';
+import { XirrResponseDto } from '../../core/models/analytics.model';
 import {
   FamilyOverviewDto,
   MemberSummaryDto,
@@ -208,8 +210,15 @@ export class InvestorComponent implements OnInit {
   schemeBreakdownError: string | null = null;
   schemeBreakdown: PortfolioSchemeBreakdownResponseDto | null = null;
   schemeBreakdownCat: 'all' | 'Equity' | 'Debt' | 'Commodities' | 'Hybrid' = 'all';
-  schemeBreakdownSort: 'current-desc' | 'return-desc' | 'pnl-desc' | 'weight-desc' = 'current-desc';
+  schemeBreakdownSort: 'current-desc' | 'return-desc' | 'pnl-desc' | 'weight-desc' | 'xirr-desc' = 'current-desc';
   private schemeBreakdownLoadSeq = 0;
+
+  // XIRR state (money-weighted annualized return)
+  xirrData: XirrResponseDto | null = null;
+  analyseXirrData: XirrResponseDto | null = null;
+  private xirrCache = new Map<string, XirrResponseDto>();
+  private xirrLoadSeq = 0;
+  private analyseXirrLoadSeq = 0;
 
   compareLoading = false;
   compareError: string | null = null;
@@ -263,6 +272,7 @@ export class InvestorComponent implements OnInit {
     private familyService: FamilyPortfolioService,
     private holdingsService: HoldingsService,
     private authFamilyService: AuthFamilyService,
+    private analyticsService: AnalyticsService,
     private toastr: ToastrService,
     public auth: AuthService
   ) {}
@@ -274,6 +284,8 @@ export class InvestorComponent implements OnInit {
   // ── Data loading ──────────────────────────────────────────────
   loadAll(): void {
     this.loading = true;
+    this.xirrCache.clear();
+    this.loadXirrForSelection(true);
     const isRegularUser = this.auth.currentUser()?.role === 'User';
 
     forkJoin({
@@ -352,6 +364,7 @@ export class InvestorComponent implements OnInit {
     this.selectedScheme = null;
     this.showDetailView = false;
     this.schemeFilter = 'all';
+    this.loadXirrForSelection();
     this.rebuildView();
   }
 
@@ -657,6 +670,95 @@ export class InvestorComponent implements OnInit {
     return this.applySort(base);
   }
 
+  // ── XIRR loading & lookup helpers ─────────────────────────────
+  private loadXirrForSelection(forceRefresh = false): void {
+    const key = this.selectedUserId || 'family';
+    if (!forceRefresh && this.xirrCache.has(key)) {
+      this.xirrData = this.xirrCache.get(key)!;
+      if (!this.dateFrom && !this.dateTo) {
+        this.analyseXirrData = this.xirrData;
+      }
+      return;
+    }
+
+    const seq = ++this.xirrLoadSeq;
+    this.analyticsService
+      .getXirr(key)
+      .pipe(catchError(() => of(null)))
+      .subscribe(res => {
+        if (seq !== this.xirrLoadSeq) return;
+        if (res) {
+          this.xirrCache.set(key, res);
+        }
+        if ((this.selectedUserId || 'family') === key) {
+          this.xirrData = res;
+          if (!this.dateFrom && !this.dateTo) {
+            this.analyseXirrData = res;
+          }
+        }
+      });
+  }
+
+  private loadAnalyseXirr(): void {
+    if (!this.dateFrom && !this.dateTo) {
+      const key = this.selectedUserId || 'family';
+      if (this.xirrCache.has(key)) {
+        this.analyseXirrData = this.xirrCache.get(key)!;
+      } else {
+        this.analyseXirrData = this.xirrData;
+        this.loadXirrForSelection();
+      }
+      return;
+    }
+
+    const seq = ++this.analyseXirrLoadSeq;
+    this.analyticsService
+      .getXirr(this.selectedUserId || 'family', null, this.dateFrom, this.dateTo)
+      .pipe(catchError(() => of(null)))
+      .subscribe(res => {
+        if (seq !== this.analyseXirrLoadSeq) return;
+        this.analyseXirrData = res;
+      });
+  }
+
+  get coverXirrPercent(): number | null {
+    const p = this.xirrData?.portfolio;
+    return p?.hasData && p.xirrPercent != null ? p.xirrPercent : null;
+  }
+
+  xirrForInvestor(userId: string): number | null {
+    const source = this.xirrCache.get('family') ?? this.xirrData;
+    const target = (userId || '').trim().toUpperCase();
+    const row = source?.investors?.find(i => (i.investorUserId || '').trim().toUpperCase() === target);
+    return row?.xirrPercent ?? null;
+  }
+
+  xirrForScheme(schemeCode: string, useAnalyseScope = false): number | null {
+    const source = useAnalyseScope
+      ? (this.dateFrom || this.dateTo ? this.analyseXirrData : (this.analyseXirrData ?? this.xirrData))
+      : this.xirrData;
+    const target = (schemeCode || '').trim().toUpperCase();
+    const row = source?.schemes?.find(s => (s.schemeCode || '').trim().toUpperCase() === target);
+    return row?.xirrPercent ?? null;
+  }
+
+  get analyseScopeXirrPercent(): number | null {
+    if (this.focusedSchemeCode) {
+      return this.xirrForScheme(this.focusedSchemeCode, true);
+    }
+    const source = (this.dateFrom || this.dateTo)
+      ? this.analyseXirrData
+      : (this.analyseXirrData ?? this.xirrData);
+    return source?.portfolio?.hasData && source.portfolio.xirrPercent != null
+      ? source.portfolio.xirrPercent
+      : null;
+  }
+
+  formatSignedPercentXirr(xirr: number | null | undefined): string {
+    if (xirr == null || !Number.isFinite(xirr)) return '—';
+    return `${xirr >= 0 ? '+' : '-'}${Math.abs(xirr).toFixed(2)}%`;
+  }
+
   private applySort(list: SchemeCardVm[]): SchemeCardVm[] {
     const [key, dir] = this.sortOption.split('-');
     const sign = dir === 'asc' ? 1 : -1;
@@ -897,6 +999,7 @@ export class InvestorComponent implements OnInit {
     this.loadMarketCapSplit();
     if (includeBreakdown) {
       this.loadSchemeBreakdown();
+      this.loadAnalyseXirr();
     }
     if (this.analyseChartMode === 'compare') {
       this.loadSchemeComparison();
@@ -1027,6 +1130,14 @@ export class InvestorComponent implements OnInit {
 
     const [key] = this.schemeBreakdownSort.split('-');
     return [...base].sort((a, b) => {
+      if (key === 'xirr') {
+        const xa = this.xirrForScheme(a.schemeCode, true);
+        const xb = this.xirrForScheme(b.schemeCode, true);
+        if (xa == null && xb == null) return b.currentValue - a.currentValue;
+        if (xa == null) return 1;
+        if (xb == null) return -1;
+        return xb !== xa ? xb - xa : b.currentValue - a.currentValue;
+      }
       switch (key) {
         case 'return': return b.returnPercent - a.returnPercent;
         case 'pnl': return b.profitLoss - a.profitLoss;

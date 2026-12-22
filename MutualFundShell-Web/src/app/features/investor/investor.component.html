@@ -84,6 +84,15 @@
         <div><div class="stat-label">Current Value</div><div class="stat-value num">₹{{ currentValue | number:'1.2-2' }}</div></div>
         <div><div class="stat-label">Profit / Loss</div><div class="stat-value num" [class.gain]="totalGain >= 0" [class.loss]="totalGain < 0">{{ totalGain >= 0 ? '+' : '' }}₹{{ totalGain | number:'1.2-2' }}</div></div>
         <div><div class="stat-label">Overall Change</div><div class="stat-value num" [class.gain]="totalGain >= 0" [class.loss]="totalGain < 0">{{ totalGainPercent >= 0 ? '+' : '' }}{{ totalGainPercent | number:'1.2-2' }}% <span class="pill" [class.gain]="totalGain >= 0" [class.loss]="totalGain < 0">{{ totalGain >= 0 ? '▲ Growth' : '▼ Decline' }}</span></div></div>
+        <div>
+          <div class="stat-label">XIRR (p.a.)</div>
+          <div class="stat-value num"
+               [class.gain]="coverXirrPercent != null && coverXirrPercent >= 0"
+               [class.loss]="coverXirrPercent != null && coverXirrPercent < 0"
+               [class.muted-stat]="coverXirrPercent == null">
+            {{ formatSignedPercentXirr(coverXirrPercent) }}
+          </div>
+        </div>
       </div>
 
       <div class="donuts-row">
@@ -171,6 +180,12 @@
           </span>
           <span class="analyse-badge" *ngIf="analyseChartMode === 'compare' && visibleCompareDates.length > 0 && !compareLoading">
             {{ visibleCompareDates.length }} trading days
+          </span>
+          <span class="analyse-badge analyse-xirr-badge" *ngIf="analyseScopeXirrPercent != null">
+            XIRR (p.a.):
+            <strong [class.gain]="analyseScopeXirrPercent >= 0" [class.loss]="analyseScopeXirrPercent < 0">
+              {{ formatSignedPercentXirr(analyseScopeXirrPercent) }}
+            </strong>
           </span>
         </div>
       </div>
@@ -557,6 +572,7 @@
             <option value="current-desc">Sort: Current Value</option>
             <option value="weight-desc">Sort: Portfolio Weight</option>
             <option value="return-desc">Sort: Return %</option>
+            <option value="xirr-desc">Sort: XIRR (p.a.)</option>
             <option value="pnl-desc">Sort: P&amp;L (₹)</option>
           </select>
         </div>
@@ -588,6 +604,7 @@
                 <th class="num-col">Invested</th>
                 <th class="num-col">Current</th>
                 <th class="num-col">P&amp;L (%)</th>
+                <th class="num-col">XIRR</th>
                 <th class="num-col">Focus</th>
               </tr>
             </thead>
@@ -625,6 +642,12 @@
                 <td class="num-col sb-mono sb-strong">{{ formatRupeeWhole(s.currentValue) }}</td>
                 <td class="num-col sb-mono sb-pnl" [class.gain]="s.profitLoss >= 0" [class.loss]="s.profitLoss < 0">
                   {{ formatSignedRupeePnl(s.profitLoss, s.returnPercent) }}
+                </td>
+                <td class="num-col sb-mono sb-pnl"
+                    [class.gain]="xirrForScheme(s.schemeCode, true) != null && xirrForScheme(s.schemeCode, true)! >= 0"
+                    [class.loss]="xirrForScheme(s.schemeCode, true) != null && xirrForScheme(s.schemeCode, true)! < 0"
+                    [class.sb-muted]="xirrForScheme(s.schemeCode, true) == null">
+                  {{ formatSignedPercentXirr(xirrForScheme(s.schemeCode, true)) }}
                 </td>
                 <td class="num-col">
                   <button
@@ -668,14 +691,23 @@
                 <span class="sb-m-lbl">Invested</span>
                 <span class="sb-mono sb-m-val">{{ formatRupeeWhole(s.investedAmount) }}</span>
               </div>
-              <div>
+              <div class="sb-m-right">
                 <span class="sb-m-lbl">Current</span>
                 <span class="sb-mono sb-strong">{{ formatRupeeWhole(s.currentValue) }}</span>
               </div>
-              <div class="sb-m-right">
+              <div>
                 <span class="sb-m-lbl">Return</span>
                 <span class="sb-mono sb-pnl" [class.gain]="s.profitLoss >= 0" [class.loss]="s.profitLoss < 0">
                   {{ formatSignedPercent(s.returnPercent) }}
+                </span>
+              </div>
+              <div class="sb-m-right">
+                <span class="sb-m-lbl">XIRR (p.a.)</span>
+                <span class="sb-mono sb-pnl"
+                      [class.gain]="xirrForScheme(s.schemeCode, true) != null && xirrForScheme(s.schemeCode, true)! >= 0"
+                      [class.loss]="xirrForScheme(s.schemeCode, true) != null && xirrForScheme(s.schemeCode, true)! < 0"
+                      [class.sb-muted]="xirrForScheme(s.schemeCode, true) == null">
+                  {{ formatSignedPercentXirr(xirrForScheme(s.schemeCode, true)) }}
                 </span>
               </div>
             </div>
@@ -721,6 +753,7 @@
           <div><div class="cell-label">Current</div><div class="cell-value num">₹{{ m.totalCurrentValue | number:'1.2-2' }}</div></div>
           <div><div class="cell-label">P&amp;L</div><div class="cell-value num" [style.color]="m.totalGain >= 0 ? 'var(--gain)' : 'var(--loss)'">{{ m.totalGain >= 0 ? '+' : '' }}₹{{ m.totalGain | number:'1.2-2' }}</div></div>
           <div><div class="cell-label">Overall %</div><div class="cell-value num" [style.color]="m.totalGain >= 0 ? 'var(--gain)' : 'var(--loss)'">{{ m.totalGainPercent >= 0 ? '+' : '' }}{{ m.totalGainPercent | number:'1.2-2' }}%</div></div>
+          <div><div class="cell-label">XIRR (p.a.)</div><div class="cell-value num" [style.color]="xirrForInvestor(m.investorUserId) == null ? 'var(--text-muted)' : (xirrForInvestor(m.investorUserId)! >= 0 ? 'var(--gain)' : 'var(--loss)')">{{ formatSignedPercentXirr(xirrForInvestor(m.investorUserId)) }}</div></div>
         </div>
       </div>
     </div>
@@ -771,6 +804,14 @@
         <div class="scheme-card" *ngFor="let s of filteredSchemes" (click)="openSchemeDetail(s)" tabindex="0" (keydown.enter)="openSchemeDetail(s)">
           <div class="scheme-top">
             <div class="scheme-name">{{ s.schemeName }}<span class="scheme-plan">{{ s.fundName }}</span><span class="scheme-owner" *ngIf="selectedUserId === 'family'">{{ s.ownerName }}</span></div>
+            <div class="scheme-xirr-box"
+                 *ngIf="xirrData"
+                 [class.gain]="xirrForScheme(s.schemeCode) != null && xirrForScheme(s.schemeCode)! >= 0"
+                 [class.loss]="xirrForScheme(s.schemeCode) != null && xirrForScheme(s.schemeCode)! < 0"
+                 [class.muted]="xirrForScheme(s.schemeCode) == null">
+              <span class="scheme-xirr-label">XIRR (p.a.)</span>
+              <span class="scheme-xirr-val num">{{ formatSignedPercentXirr(xirrForScheme(s.schemeCode)) }}</span>
+            </div>
           </div>
           <div class="scheme-body">
             <div class="scheme-stats">
@@ -855,6 +896,7 @@
         <div><div class="cell-label">Current</div><div class="cell-value num">₹{{ selectedScheme.currentValue | number:'1.2-2' }}</div></div>
         <div><div class="cell-label">P&amp;L</div><div class="cell-value num" [style.color]="selectedScheme.gain >= 0 ? 'var(--gain)' : 'var(--loss)'">{{ selectedScheme.gain >= 0 ? '+' : '' }}₹{{ selectedScheme.gain | number:'1.2-2' }}</div></div>
         <div><div class="cell-label">Change</div><div class="cell-value num" [style.color]="selectedScheme.gain >= 0 ? 'var(--gain)' : 'var(--loss)'">{{ selectedScheme.gainPercent >= 0 ? '+' : '' }}{{ selectedScheme.gainPercent | number:'1.2-2' }}%</div></div>
+        <div><div class="cell-label">XIRR (p.a.)</div><div class="cell-value num" [style.color]="xirrForScheme(selectedScheme.schemeCode) == null ? 'var(--text-muted)' : (xirrForScheme(selectedScheme.schemeCode)! >= 0 ? 'var(--gain)' : 'var(--loss)')">{{ formatSignedPercentXirr(xirrForScheme(selectedScheme.schemeCode)) }}</div></div>
       </div>
     </div>
 
