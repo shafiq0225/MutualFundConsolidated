@@ -183,6 +183,23 @@ export class OrdersComponent implements OnInit {
   }
 
   // ── Filtering ─────────────────────────────────────────────────
+  private orderYmd(o: InvestmentOrderDto): string {
+    return (o.orderDate || '').slice(0, 10);
+  }
+
+  /** Investor + date-range scoped orders (excludes scheme filter so all scheme cards stay visible). */
+  private investorAndDateScoped(): InvestmentOrderDto[] {
+    return this.orders.filter(o => {
+      if (this.investorFilter !== 'all' && o.investorUserId !== this.investorFilter) {
+        return false;
+      }
+      const ymd = this.orderYmd(o);
+      if (this.dateFrom && ymd < this.dateFrom) return false;
+      if (this.dateTo && ymd > this.dateTo) return false;
+      return true;
+    });
+  }
+
   /** Investor + scheme scoped orders, ignoring the date range. */
   private investorSchemeScoped(): InvestmentOrderDto[] {
     return this.orders.filter(o =>
@@ -191,14 +208,11 @@ export class OrdersComponent implements OnInit {
   }
 
   applyFilters(): void {
-    let result = this.investorSchemeScoped();
-    if (this.dateFrom) {
-      result = result.filter(o => o.orderDate >= this.dateFrom);
-    }
-    if (this.dateTo) {
-      result = result.filter(o => o.orderDate <= this.dateTo);
-    }
-    this.filtered = result;
+    this.computeSchemeData();
+    const base = this.investorAndDateScoped();
+    this.filtered = this.schemeFilter === 'all'
+      ? base
+      : base.filter(o => o.schemeCode === this.schemeFilter);
   }
 
   onInvestorChange(): void {
@@ -228,15 +242,18 @@ export class OrdersComponent implements OnInit {
   // Removed schemeFilterOptions getter, computed in computeSchemeData()
 
   // ── Stats ─────────────────────────────────────────────────────
-  get totalOrders(): number { return this.filtered.length; }
+  private get activeFiltered(): InvestmentOrderDto[] {
+    return this.filtered.filter(o => o.status !== 'Cancelled');
+  }
+  get totalOrders(): number { return this.activeFiltered.length; }
   get totalInvested(): number {
-    return this.filtered.reduce((s, o) => s + o.investedAmount, 0);
+    return this.activeFiltered.reduce((s, o) => s + o.investedAmount, 0);
   }
   get totalUnits(): number {
-    return this.filtered.reduce((s, o) => s + (o.unitsAllotted ?? 0), 0);
+    return this.activeFiltered.reduce((s, o) => s + (o.unitsAllotted ?? 0), 0);
   }
   get totalFolios(): number {
-    return new Set(this.filtered.map(o => o.folioNumber).filter(Boolean)).size;
+    return new Set(this.activeFiltered.map(o => o.folioNumber).filter(Boolean)).size;
   }
   private get currentYearMonth(): string {
     const now = new Date();
@@ -248,32 +265,45 @@ export class OrdersComponent implements OnInit {
   get thisMonthInvested(): number {
     const ym = this.currentYearMonth;
     return this.investorSchemeScoped()
-      .filter(o => o.orderDate.startsWith(ym))
+      .filter(o => o.status !== 'Cancelled' && this.orderYmd(o).startsWith(ym))
       .reduce((s, o) => s + o.investedAmount, 0);
   }
 
   // ── Scheme-wise summary (clickable filter cards) ───────────────
   computeSchemeData(): void {
-    const scope = this.investorFilter === 'all'
+    const investorScope = this.investorFilter === 'all'
       ? this.orders
       : this.orders.filter(o => o.investorUserId === this.investorFilter);
 
-    // 1. Compute schemeFilterOptions
+    // 1. Compute schemeFilterOptions alphabetically within the selected investor
     const filterMap = new Map<string, string>();
-    for (const o of scope) {
-      filterMap.set(o.schemeCode, o.schemeName);
+    for (const o of investorScope) {
+      if (!filterMap.has(o.schemeCode)) {
+        filterMap.set(o.schemeCode, o.schemeName);
+      }
     }
-    this.schemeFilterOptions = Array.from(filterMap, ([code, name]) => ({ code, name }));
+    this.schemeFilterOptions = Array.from(filterMap, ([code, name]) => ({ code, name }))
+      .sort((a, b) => a.name.localeCompare(b.name));
 
-    // 2. Compute schemeSummaries
+    // 2. Compute schemeSummaries respecting investor + date filters, excluding Cancelled orders,
+    //    and sorted deterministically by total Invested descending.
     const summaryMap = new Map<string, { schemeName: string; count: number; invested: number }>();
-    for (const o of scope) {
+    for (const o of this.investorAndDateScoped()) {
+      if (o.status === 'Cancelled') continue;
       const cur = summaryMap.get(o.schemeCode) ?? { schemeName: o.schemeName, count: 0, invested: 0 };
       cur.count++;
       cur.invested += o.investedAmount;
       summaryMap.set(o.schemeCode, cur);
     }
-    this.schemeSummaries = Array.from(summaryMap.entries()).map(([schemeCode, v]) => ({ schemeCode, ...v }));
+    this.schemeSummaries = Array.from(summaryMap.entries())
+      .map(([schemeCode, v]) => ({ schemeCode, ...v }))
+      .sort((a, b) =>
+        b.invested !== a.invested
+          ? b.invested - a.invested
+          : b.count !== a.count
+            ? b.count - a.count
+            : a.schemeName.localeCompare(b.schemeName)
+      );
   }
 
   selectSchemeCard(schemeCode: string): void {
