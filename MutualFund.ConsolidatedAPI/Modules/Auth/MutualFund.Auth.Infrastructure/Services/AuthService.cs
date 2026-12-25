@@ -1,6 +1,7 @@
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using MutualFund.Auth.Domain.Entities;
 using MutualFund.Auth.Domain.Enums;
 using MutualFund.Auth.Domain.Exceptions;
@@ -14,15 +15,21 @@ namespace MutualFund.Auth.Infrastructure.Services
         private readonly UserManager<ApplicationUser> _userManager;
         private readonly ApplicationDbContext _context;
         private readonly ITokenService _tokenService;
+        private readonly IConfiguration? _configuration;
+
+        private bool IsReadOnlyDbMode =>
+            _configuration?.GetValue<bool>("Database:ReadOnlyMode") == true;
 
         public AuthService(
             UserManager<ApplicationUser> userManager,
             ApplicationDbContext context,
-            ITokenService tokenService)
+            ITokenService tokenService,
+            IConfiguration? configuration = null)
         {
             _userManager = userManager;
             _context = context;
             _tokenService = tokenService;
+            _configuration = configuration;
         }
 
         public async Task<ApplicationUser> RegisterAsync(
@@ -129,8 +136,11 @@ namespace MutualFund.Auth.Infrastructure.Services
             if (!validPassword)
                 throw new InvalidCredentialsException();
 
-            // Update last login (tracked by EF, persisted in GenerateTokensAsync SaveChangesAsync)
-            user.LastLoginAt = DateTime.UtcNow;
+            // Update last login (skipped in strict read-only local mode)
+            if (!IsReadOnlyDbMode)
+            {
+                user.LastLoginAt = DateTime.UtcNow;
+            }
 
             return await GenerateTokensAsync(user, ipAddress);
         }
@@ -139,6 +149,8 @@ namespace MutualFund.Auth.Infrastructure.Services
             string refreshToken,
             string? ipAddress = null)
         {
+            if (IsReadOnlyDbMode)
+                throw new InvalidRefreshTokenException();
             var stored = await _context.RefreshTokens
                 .Include(r => r.User)
                 .FirstOrDefaultAsync(r => r.Token == refreshToken)
@@ -195,6 +207,7 @@ namespace MutualFund.Auth.Infrastructure.Services
 
         public async Task LogoutAsync(string userId, string refreshToken)
         {
+            if (IsReadOnlyDbMode) return;
             var stored = await _context.RefreshTokens
                 .FirstOrDefaultAsync(r =>
                     r.Token == refreshToken &&
@@ -251,6 +264,12 @@ namespace MutualFund.Auth.Infrastructure.Services
 
             var accessToken = _tokenService
                 .GenerateAccessToken(user, permissions);
+
+            if (IsReadOnlyDbMode)
+            {
+                return (accessToken, "read-only-local-refresh");
+            }
+
             var refreshToken = _tokenService
                 .GenerateRefreshToken(user.Id, ipAddress);
 

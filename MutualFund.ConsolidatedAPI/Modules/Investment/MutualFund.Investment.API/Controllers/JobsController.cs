@@ -1,3 +1,4 @@
+using MutualFund.ConsolidatedAPI.Modules.Logs;
 using MutualFund.Investment.Application.Portfolio.Commands;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -17,15 +18,18 @@ namespace MutualFund.Investment.API.Controllers
         private readonly CalculateSnapshotCommand _snapshotCommand;
         private readonly ISchedulerFactory _schedulerFactory;
         private readonly ILogger<JobsController> _logger;
+        private readonly IAppLogQueue? _logQueue;
 
         public JobsController(
             CalculateSnapshotCommand snapshotCommand,
             ISchedulerFactory schedulerFactory,
-            ILogger<JobsController> logger)
+            ILogger<JobsController> logger,
+            IAppLogQueue? logQueue = null)
         {
             _snapshotCommand = snapshotCommand;
             _schedulerFactory = schedulerFactory;
             _logger = logger;
+            _logQueue = logQueue;
         }
 
         /// <summary>
@@ -47,6 +51,14 @@ namespace MutualFund.Investment.API.Controllers
 
             if (!result.IsSuccess)
                 return BadRequest(new { error = result.ErrorMessage });
+
+            _logQueue.RecordControllerActivity(
+                HttpContext,
+                "SNAPSHOT_RUN",
+                "Portfolio",
+                null,
+                null,
+                $"Calculated snapshot for {result.Data!.SnapshotDate:yyyy-MM-dd} ({result.Data!.Calculated}/{result.Data!.TotalHoldings} holdings)");
 
             return Ok(new
             {

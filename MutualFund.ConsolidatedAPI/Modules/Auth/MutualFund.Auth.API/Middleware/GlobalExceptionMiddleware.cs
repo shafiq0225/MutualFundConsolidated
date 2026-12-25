@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using MutualFund.Auth.Application.DTOs;
 using MutualFund.Auth.Domain.Exceptions;
+using MutualFund.ConsolidatedAPI.Modules.Logs;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
@@ -12,13 +13,16 @@ namespace MutualFund.Auth.API.Middleware
     {
         private readonly RequestDelegate _next;
         private readonly ILogger<GlobalExceptionMiddleware> _logger;
+        private readonly IAppLogQueue? _logQueue;
 
         public GlobalExceptionMiddleware(
             RequestDelegate next,
-            ILogger<GlobalExceptionMiddleware> logger)
+            ILogger<GlobalExceptionMiddleware> logger,
+            IAppLogQueue? logQueue = null)
         {
             _next = next;
             _logger = logger;
+            _logQueue = logQueue;
         }
 
         public async Task InvokeAsync(HttpContext context)
@@ -72,6 +76,30 @@ namespace MutualFund.Auth.API.Middleware
                     "Request:{Request} Code:{Code} Message:{Message}",
                     traceId, request,
                     errorResponse.ErrorCode, errorResponse.Message);
+
+            context.Items["LogErrorCode"] = errorResponse.ErrorCode;
+            context.Items["LogErrorMessage"] = errorResponse.Message;
+            if (errorResponse.StatusCode >= 500)
+            {
+                context.Items["LogExceptionDetail"] = exception.ToString();
+            }
+
+            if (context.Request.Path.StartsWithSegments("/api/auth/login", StringComparison.OrdinalIgnoreCase))
+            {
+                var ip = context.Request.Headers.TryGetValue("X-Forwarded-For", out var fwd)
+                    ? fwd.ToString()
+                    : context.Connection.RemoteIpAddress?.ToString();
+                _logQueue?.EnqueueActivity(new ActivityAuditLogEntry
+                {
+                    TimestampUtc = DateTime.UtcNow,
+                    ActionType = "LOGIN_FAILED",
+                    Category = "Auth",
+                    Summary = $"Sign-in failed ({errorResponse.ErrorCode}): {errorResponse.Message}",
+                    IpAddress = ip,
+                    IsSuccess = false
+                });
+                context.Items["LogActivityRecorded"] = true;
+            }
 
             context.Response.StatusCode = errorResponse.StatusCode;
             context.Response.ContentType = "application/json";

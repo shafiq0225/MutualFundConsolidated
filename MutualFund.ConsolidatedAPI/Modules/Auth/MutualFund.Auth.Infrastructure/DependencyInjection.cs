@@ -17,7 +17,9 @@ namespace MutualFund.Auth.Infrastructure
             IConfiguration configuration)
         {
             // ── Database ─────────────────────────────────────────────
+            var readOnlyDb = configuration.GetValue<bool>("Database:ReadOnlyMode");
             services.AddDbContext<ApplicationDbContext>(options =>
+            {
                 options.UseMySql(
                     configuration.GetConnectionString("DefaultConnection"),
                     new MySqlServerVersion(new Version(8, 0, 35)),
@@ -30,7 +32,10 @@ namespace MutualFund.Auth.Infrastructure
                             maxRetryCount: 5,
                             maxRetryDelay: TimeSpan.FromSeconds(30),
                             errorNumbersToAdd: null);
-                    }));
+                    });
+                if (readOnlyDb)
+                    options.AddInterceptors(MutualFund.ConsolidatedAPI.Modules.Logs.ReadOnlyEfCommandInterceptor.Instance);
+            });
 
             // ── Identity ─────────────────────────────────────────────
             services.AddIdentity<ApplicationUser, IdentityRole>(options =>

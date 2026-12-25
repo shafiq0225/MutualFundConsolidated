@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Mvc;
+using MutualFund.ConsolidatedAPI.Modules.Logs;
 using MutualFund.ConsolidatedAPI.Modules.Messaging.Tools;
 
 namespace MutualFund.ConsolidatedAPI.Modules.Messaging.Controllers
@@ -8,10 +9,14 @@ namespace MutualFund.ConsolidatedAPI.Modules.Messaging.Controllers
     public class McpMessagingController : ControllerBase
     {
         private readonly MessagingMcpTools _mcpTools;
+        private readonly IAppLogQueue? _logQueue;
 
-        public McpMessagingController(MessagingMcpTools mcpTools)
+        public McpMessagingController(
+            MessagingMcpTools mcpTools,
+            IAppLogQueue? logQueue = null)
         {
             _mcpTools = mcpTools;
+            _logQueue = logQueue;
         }
 
         [HttpGet("preview")]
@@ -32,6 +37,14 @@ namespace MutualFund.ConsolidatedAPI.Modules.Messaging.Controllers
             if (channel.ToLower() == "telegram")
             {
                 var success = await _mcpTools.SendDailyDigestToTelegramAsync();
+                _logQueue.RecordControllerActivity(
+                    HttpContext,
+                    "DIGEST_SENT",
+                    "System",
+                    null,
+                    null,
+                    $"Daily portfolio digest send via Telegram: {(success ? "Succeeded" : "Failed")}",
+                    success);
                 return Ok(new
                 {
                     status = success ? "SUCCESS" : "FAILED",
@@ -42,6 +55,14 @@ namespace MutualFund.ConsolidatedAPI.Modules.Messaging.Controllers
             else if (channel.ToLower() == "whatsapp")
             {
                 var success = await _mcpTools.SendDailyDigestToWhatsAppAsync();
+                _logQueue.RecordControllerActivity(
+                    HttpContext,
+                    "DIGEST_SENT",
+                    "System",
+                    null,
+                    null,
+                    $"Daily portfolio digest send via WhatsApp: {(success ? "Succeeded" : "Failed")}",
+                    success);
                 return Ok(new
                 {
                     status = success ? "SUCCESS" : "FAILED",

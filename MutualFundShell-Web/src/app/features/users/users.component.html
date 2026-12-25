@@ -114,6 +114,9 @@
         </label>
         <p class="empty-note" *ngIf="!permissions.length">No permissions defined.</p>
       </div>
+      <p class="muted-sm" style="margin-top: 10px; line-height: 1.45;">
+        <i class="fas fa-circle-info"></i> Granting/revoking <strong>View Application Logs</strong> takes effect immediately on the Logs API; other permission claims refresh on the user's next sign-in or token refresh.
+      </p>
     </div>
     <div class="modal-footer">
       <button class="btn-primary" (click)="closePermModal()">Done</button>

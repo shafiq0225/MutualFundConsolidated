@@ -1,3 +1,4 @@
+using MutualFund.ConsolidatedAPI.Modules.Logs;
 using MutualFund.Investment.Application.Orders.Commands;
 using MutualFund.Investment.Application.Orders.Dtos;
 using MutualFund.Investment.Application.Orders.Queries;
@@ -18,6 +19,7 @@ namespace MutualFund.Investment.API.Controllers
         private readonly OrderCorrectionService? _correctionService;
         private readonly OrderSanityCheckService? _sanityCheckService;
         private readonly BulkOrderImportService? _bulkImportService;
+        private readonly IAppLogQueue? _logQueue;
 
         public OrdersController(
             CreateOrderCommand createOrder,
@@ -27,7 +29,8 @@ namespace MutualFund.Investment.API.Controllers
             ILogger<OrdersController> logger,
             OrderCorrectionService? correctionService = null,
             OrderSanityCheckService? sanityCheckService = null,
-            BulkOrderImportService? bulkImportService = null)
+            BulkOrderImportService? bulkImportService = null,
+            IAppLogQueue? logQueue = null)
         {
             _createOrder = createOrder;
             _updateStatus = updateStatus;
@@ -37,6 +40,7 @@ namespace MutualFund.Investment.API.Controllers
             _correctionService = correctionService;
             _sanityCheckService = sanityCheckService;
             _bulkImportService = bulkImportService;
+            _logQueue = logQueue;
         }
 
         // ── GET /api/orders ────────────────────────────────────────
@@ -111,6 +115,14 @@ namespace MutualFund.Investment.API.Controllers
             if (!result.IsSuccess)
                 return BadRequest(new { error = result.ErrorMessage });
 
+            _logQueue.RecordControllerActivity(
+                HttpContext,
+                "ORDER_CREATED",
+                "Orders",
+                result.Data!.InvestorUserId,
+                result.Data.InvestorName,
+                $"Created order {result.Data.OrderNumber} for {result.Data.SchemeName} (₹{result.Data.InvestedAmount:N2})");
+
             return CreatedAtAction(
                 nameof(GetById),
                 new { id = result.Data!.Id },
@@ -138,6 +150,14 @@ namespace MutualFund.Investment.API.Controllers
 
             if (!result.IsSuccess)
                 return BadRequest(new { error = result.ErrorMessage });
+
+            _logQueue.RecordControllerActivity(
+                HttpContext,
+                "ORDER_STATUS_UPDATED",
+                "Orders",
+                result.Data!.InvestorUserId,
+                result.Data.InvestorName,
+                $"Updated order {result.Data.OrderNumber} ({result.Data.SchemeName}) status to {result.Data.Status}");
 
             return Ok(result.Data);
         }
@@ -204,6 +224,14 @@ namespace MutualFund.Investment.API.Controllers
             if (!result.IsSuccess)
                 return BadRequest(new { error = result.ErrorMessage });
 
+            _logQueue.RecordControllerActivity(
+                HttpContext,
+                "ORDER_EDITED",
+                "Orders",
+                dto.InvestorUserId,
+                dto.InvestorName,
+                $"Edited order {result.Data!.OrderNumber}: {result.Data.ChangeSummary}");
+
             return Ok(result.Data);
         }
 
@@ -229,6 +257,14 @@ namespace MutualFund.Investment.API.Controllers
 
             if (!result.IsSuccess)
                 return BadRequest(new { error = result.ErrorMessage });
+
+            _logQueue.RecordControllerActivity(
+                HttpContext,
+                "ORDER_REVERSED",
+                "Orders",
+                null,
+                null,
+                $"Reversed {result.Data!.OrdersRemoved} order(s) (IDs: {string.Join(", ", dto.OrderIds)}): {dto.Reason}");
 
             return Ok(result.Data);
         }
@@ -335,6 +371,19 @@ namespace MutualFund.Investment.API.Controllers
             if (!result.IsSuccess)
                 return BadRequest(new { error = result.ErrorMessage });
 
+            foreach (var grp in dto.Rows.GroupBy(r => r.InvestorUserId ?? string.Empty))
+            {
+                var investorName = grp.FirstOrDefault()?.InvestorName;
+                var groupAmount = grp.Sum(r => r.InvestedAmount);
+                _logQueue.RecordControllerActivity(
+                    HttpContext,
+                    "BULK_IMPORT_CONFIRMED",
+                    "Orders",
+                    string.IsNullOrWhiteSpace(grp.Key) ? null : grp.Key,
+                    string.IsNullOrWhiteSpace(investorName) ? null : investorName,
+                    $"Bulk imported {grp.Count()} order row(s) (₹{groupAmount:N2}; batch created {result.Data!.OrdersCreated} orders, {result.Data.HoldingsCreated} holdings)");
+            }
+
             return Ok(result.Data);
         }
 
@@ -359,6 +408,14 @@ namespace MutualFund.Investment.API.Controllers
 
             if (!result.IsSuccess)
                 return BadRequest(new { error = result.ErrorMessage });
+
+            _logQueue.RecordControllerActivity(
+                HttpContext,
+                "BULK_IMPORT_COST_SYNC",
+                "Orders",
+                null,
+                null,
+                $"Synced CAS cost on {result.Data!.OrdersUpdated} order(s), {result.Data.HoldingsUpdated} holding(s) ({string.Join(", ", dto.Items.Take(5).Select(i => i.OrderNumber))}{(dto.Items.Count > 5 ? ", ..." : "")})");
 
             return Ok(result.Data);
         }

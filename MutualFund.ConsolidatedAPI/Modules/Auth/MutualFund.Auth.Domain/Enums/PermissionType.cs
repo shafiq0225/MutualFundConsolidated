@@ -25,6 +25,9 @@ namespace MutualFund.Auth.Domain.Enums
         public const string InvestorView = "investor.view";
         public const string InvestorSnapshot = "investor.snapshot";
 
+        // Application & Audit Logs — Admin only by default; delegable via Admin permission grant
+        public const string LogsView = "logs.view";
+
         public static IEnumerable<string> GetAll() =>
         [
             SchemeManage,
@@ -33,7 +36,8 @@ namespace MutualFund.Auth.Domain.Enums
             OrderView,
             OrderAdd,
             InvestorView,
-            InvestorSnapshot
+            InvestorSnapshot,
+            LogsView
         ];
     }
 }

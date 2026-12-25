@@ -1,5 +1,6 @@
 ﻿using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using MutualFund.ConsolidatedAPI.Modules.Logs;
 using MutualFund.Scheme.Application.UseCases.Commands;
 using MutualFund.Scheme.Domain.Exceptions;
 
@@ -13,10 +14,14 @@ namespace MutualFund.Scheme.API.Controllers
     public class FundApprovalController : ControllerBase
     {
         private readonly UpdateFundApprovalCommand _command;
+        private readonly IAppLogQueue? _logQueue;
 
-        public FundApprovalController(UpdateFundApprovalCommand command)
+        public FundApprovalController(
+            UpdateFundApprovalCommand command,
+            IAppLogQueue? logQueue = null)
         {
             _command = command;
+            _logQueue = logQueue;
         }
 
         [HttpPut("{fundCode}")]
@@ -30,6 +35,14 @@ namespace MutualFund.Scheme.API.Controllers
                 });
 
             var count = await _command.ExecuteAsync(fundCode, isApproved);
+
+            _logQueue.RecordControllerActivity(
+                HttpContext,
+                "FUND_APPROVAL_UPDATED",
+                "Scheme",
+                null,
+                null,
+                $"Updated fund '{fundCode}' approval to {isApproved} ({count} schemes affected)");
 
             return Ok(new
             {

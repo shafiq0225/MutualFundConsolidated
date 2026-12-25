@@ -1,5 +1,6 @@
 ﻿using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using MutualFund.ConsolidatedAPI.Modules.Logs;
 using MutualFund.Scheme.Application.DTOs;
 using MutualFund.Scheme.Application.UseCases.Commands;
 using MutualFund.Scheme.Application.UseCases.Queries;
@@ -20,15 +21,18 @@ namespace MutualFund.Scheme.API.Controllers
         private readonly CreateSchemeEnrollmentCommand _createCommand;
         private readonly UpdateSchemeEnrollmentCommand _updateCommand;
         private readonly GetSchemeEnrollmentsQuery _query;
+        private readonly IAppLogQueue? _logQueue;
 
         public SchemeEnrollmentController(
             CreateSchemeEnrollmentCommand createCommand,
             UpdateSchemeEnrollmentCommand updateCommand,
-            GetSchemeEnrollmentsQuery query)
+            GetSchemeEnrollmentsQuery query,
+            IAppLogQueue? logQueue = null)
         {
             _createCommand = createCommand;
             _updateCommand = updateCommand;
             _query = query;
+            _logQueue = logQueue;
         }
 
         [HttpGet]
@@ -56,6 +60,7 @@ namespace MutualFund.Scheme.API.Controllers
         public async Task<IActionResult> Create([FromBody] CreateSchemeEnrollmentDto dto)
         {
             var result = await _createCommand.ExecuteAsync(dto);
+            _logQueue.RecordControllerActivity(HttpContext, "SCHEME_ENROLLED", "Scheme", null, null, $"Enrolled scheme {result.SchemeCode}");
             return CreatedAtAction(nameof(GetBySchemeCode),
                 new { schemeCode = result.SchemeCode }, result);
         }
@@ -65,6 +70,7 @@ namespace MutualFund.Scheme.API.Controllers
             [FromBody] UpdateSchemeEnrollmentDto dto)
         {
             var result = await _updateCommand.ExecuteAsync(schemeCode, dto);
+            _logQueue.RecordControllerActivity(HttpContext, "SCHEME_UPDATED", "Scheme", null, null, $"Updated scheme {schemeCode} enrollment settings");
             return Ok(result);
         }
     }

@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Mvc;
+using MutualFund.ConsolidatedAPI.Modules.Logs;
 using MutualFundNav.Application.UseCases.Commands;
 using MutualFundNav.Domain.Entities;
 using MutualFundNav.Domain.Interfaces;
@@ -16,6 +17,7 @@ namespace MutualFundNav.API.Controllers
         private readonly IUnitOfWork _uow;
         private readonly IConfiguration _config;
         private readonly ILogger<NavController> _logger;
+        private readonly IAppLogQueue? _logQueue;
 
         public NavController(
             DownloadAndStoreNavCommand command,
@@ -23,7 +25,8 @@ namespace MutualFundNav.API.Controllers
             IDateHelper dateHelper,
             IUnitOfWork uow,
             IConfiguration config,
-            ILogger<NavController> logger)
+            ILogger<NavController> logger,
+            IAppLogQueue? logQueue = null)
         {
             _command = command;
             _upsertCommand = upsertCommand;
@@ -31,6 +34,7 @@ namespace MutualFundNav.API.Controllers
             _uow = uow;
             _config = config;
             _logger = logger;
+            _logQueue = logQueue;
         }
 
         private string NavTopic =>
@@ -70,6 +74,15 @@ namespace MutualFundNav.API.Controllers
                     upsertResult.IsSuccess ? null : upsertResult.ErrorMessage,
                     $"Manual upsert for {targetDate:yyyy-MM-dd}");
 
+                _logQueue.RecordControllerActivity(
+                    HttpContext,
+                    "NAV_TRIGGER_UPSERT",
+                    "System",
+                    null,
+                    null,
+                    $"Manual NAV upsert for {targetDate:yyyy-MM-dd}: {(upsertResult.IsSuccess ? "Succeeded" : upsertResult.ErrorMessage)}",
+                    upsertResult.IsSuccess);
+
                 return upsertResult.IsSuccess
                     ? Ok(new
                     {
@@ -97,6 +110,15 @@ namespace MutualFundNav.API.Controllers
                 result.IsSuccess,
                 result.IsSuccess ? null : result.ErrorMessage,
                 $"Manual trigger for {targetDate:yyyy-MM-dd}");
+
+            _logQueue.RecordControllerActivity(
+                HttpContext,
+                "NAV_TRIGGER",
+                "System",
+                null,
+                null,
+                $"Manual NAV download trigger for {targetDate:yyyy-MM-dd}: {(result.IsSuccess ? "Succeeded" : result.ErrorMessage)}",
+                result.IsSuccess);
 
             return result.IsSuccess
                 ? Ok(new
@@ -136,6 +158,15 @@ namespace MutualFundNav.API.Controllers
                     upsertResult.IsSuccess ? null : upsertResult.ErrorMessage,
                     $"Manual upsert for specific date {date:yyyy-MM-dd}");
 
+                _logQueue.RecordControllerActivity(
+                    HttpContext,
+                    "NAV_TRIGGER_UPSERT",
+                    "System",
+                    null,
+                    null,
+                    $"Manual NAV upsert for {date:yyyy-MM-dd}: {(upsertResult.IsSuccess ? "Succeeded" : upsertResult.ErrorMessage)}",
+                    upsertResult.IsSuccess);
+
                 return upsertResult.IsSuccess
                     ? Ok(new { date = date.ToString("yyyy-MM-dd"), wasReplaced = upsertResult.Data.WasReplaced })
                     : BadRequest(new { error = upsertResult.ErrorMessage });
@@ -155,6 +186,15 @@ namespace MutualFundNav.API.Controllers
                 result.IsSuccess,
                 result.IsSuccess ? null : result.ErrorMessage,
                 $"Manual trigger for specific date {date:yyyy-MM-dd}");
+
+            _logQueue.RecordControllerActivity(
+                HttpContext,
+                "NAV_TRIGGER",
+                "System",
+                null,
+                null,
+                $"Manual NAV download for {date:yyyy-MM-dd}: {(result.IsSuccess ? "Succeeded" : result.ErrorMessage)}",
+                result.IsSuccess);
 
             return result.IsSuccess
                 ? Ok(new { date = date.ToString("yyyy-MM-dd"), wasStored = result.Data })
@@ -212,6 +252,15 @@ namespace MutualFundNav.API.Controllers
                 result.IsSuccess,
                 result.IsSuccess ? null : result.ErrorMessage,
                 result.IsSuccess ? result.Data?.Message : result.ErrorMessage);
+
+            _logQueue.RecordControllerActivity(
+                HttpContext,
+                "NAV_BACKFILL_HISTORY",
+                "System",
+                null,
+                null,
+                $"Triggered historical NAV backfill: {(result.IsSuccess ? (result.Data?.Message ?? "Completed") : result.ErrorMessage)}",
+                result.IsSuccess);
 
             return result.IsSuccess
                 ? Ok(result.Data)

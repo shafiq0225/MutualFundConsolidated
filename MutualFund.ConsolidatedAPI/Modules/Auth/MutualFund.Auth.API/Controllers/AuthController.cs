@@ -1,8 +1,10 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using MutualFund.Auth.Application.DTOs.Auth;
 using MutualFund.Auth.Application.UseCases.Commands;
+using MutualFund.ConsolidatedAPI.Modules.Logs;
 
 namespace MutualFund.Auth.API.Controllers
 {
@@ -15,19 +17,22 @@ namespace MutualFund.Auth.API.Controllers
         private readonly RefreshTokenCommand _refreshCommand;
         private readonly LogoutCommand _logoutCommand;
         private readonly ChangePasswordCommand _changePasswordCommand;
+        private readonly IAppLogQueue? _logQueue;
 
         public AuthController(
             RegisterCommand registerCommand,
             LoginCommand loginCommand,
             RefreshTokenCommand refreshCommand,
             LogoutCommand logoutCommand,
-            ChangePasswordCommand changePasswordCommand)
+            ChangePasswordCommand changePasswordCommand,
+            IAppLogQueue? logQueue = null)
         {
             _registerCommand = registerCommand;
             _loginCommand = loginCommand;
             _refreshCommand = refreshCommand;
             _logoutCommand = logoutCommand;
             _changePasswordCommand = changePasswordCommand;
+            _logQueue = logQueue;
         }
 
         /// <summary>
@@ -38,6 +43,16 @@ namespace MutualFund.Auth.API.Controllers
         public async Task<IActionResult> Register([FromBody] RegisterDto dto)
         {
             var result = await _registerCommand.ExecuteAsync(dto);
+            _logQueue?.EnqueueActivity(new ActivityAuditLogEntry
+            {
+                ActionType = "USER_REGISTERED",
+                Category = "Auth",
+                TargetUserName = $"{dto.FirstName} {dto.LastName}".Trim(),
+                Summary = $"New account registered: {dto.FirstName} {dto.LastName} ({dto.Email})",
+                IpAddress = GetIpAddress(),
+                IsSuccess = true
+            });
+            HttpContext.Items["LogActivityRecorded"] = true;
             return Ok(result);
         }
 
@@ -51,6 +66,7 @@ namespace MutualFund.Auth.API.Controllers
         {
             var ipAddress = GetIpAddress();
             var result = await _loginCommand.ExecuteAsync(dto, ipAddress);
+            RecordTokenLoginAudit(result.AccessToken, dto.Email, "LOGIN", ipAddress);
             return Ok(result);
         }
 
@@ -69,6 +85,7 @@ namespace MutualFund.Auth.API.Controllers
                 Password = "DemoUser@2026!"
             };
             var result = await _loginCommand.ExecuteAsync(dto, ipAddress);
+            RecordTokenLoginAudit(result.AccessToken, dto.Email, "DEMO_LOGIN", ipAddress);
             return Ok(result);
         }
 
@@ -95,6 +112,7 @@ namespace MutualFund.Auth.API.Controllers
             var userId = User.FindFirstValue("sub") ?? string.Empty;
 
             await _logoutCommand.ExecuteAsync(userId, dto.RefreshToken);
+            _logQueue.RecordControllerActivity(HttpContext, "LOGOUT", "Auth", userId, null, "Signed out");
             return Ok(new { message = "Logged out successfully." });
         }
 
@@ -109,7 +127,43 @@ namespace MutualFund.Auth.API.Controllers
             var userId = User.FindFirstValue("sub") ?? string.Empty;
 
             await _changePasswordCommand.ExecuteAsync(userId, dto);
+            _logQueue.RecordControllerActivity(HttpContext, "PASSWORD_CHANGED", "Auth", userId, null, "Updated account password");
             return Ok(new { message = "Password changed successfully." });
+        }
+
+        private void RecordTokenLoginAudit(string accessToken, string email, string actionType, string ipAddress)
+        {
+            try
+            {
+                var jwt = new JwtSecurityTokenHandler().ReadJwtToken(accessToken);
+                var uid = jwt.Claims.FirstOrDefault(c => c.Type == "sub")?.Value;
+                var first = jwt.Claims.FirstOrDefault(c => c.Type == "firstName")?.Value;
+                var last = jwt.Claims.FirstOrDefault(c => c.Type == "lastName")?.Value;
+                var name = $"{first} {last}".Trim();
+                if (string.IsNullOrEmpty(name)) name = email;
+
+                HttpContext.Items["LogActorUserId"] = uid;
+                HttpContext.Items["LogActorName"] = name;
+                HttpContext.Items["LogTargetUserId"] = uid;
+                HttpContext.Items["LogActivityRecorded"] = true;
+
+                _logQueue?.EnqueueActivity(new ActivityAuditLogEntry
+                {
+                    ActionType = actionType,
+                    Category = "Auth",
+                    ActorUserId = uid,
+                    ActorName = name,
+                    TargetUserId = uid,
+                    TargetUserName = name,
+                    Summary = $"{name} signed in ({email})",
+                    IpAddress = ipAddress,
+                    IsSuccess = true
+                });
+            }
+            catch
+            {
+                // Never block login if audit parsing fails
+            }
         }
 
         private string GetIpAddress() =>

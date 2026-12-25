@@ -1,5 +1,5 @@
 import { Routes } from '@angular/router';
-import { authGuard, requiresPermission, adminOnlyGuard } from './core/guards/auth.guard';
+import { authGuard, requiresPermission, requiresLogsAccessGuard, adminOnlyGuard } from './core/guards/auth.guard';
 
 // Keep core entry & primary routes eager; lazy-load secondary & heavy routes (e.g. chart.js)
 import { LoginComponent } from './features/login/login.component';
@@ -28,6 +28,7 @@ export const routes: Routes = [
   { path: 'bulk-import', loadComponent: () => import('./features/bulk-import/bulk-import.component').then(m => m.BulkImportComponent), title: 'Bulk Import', canActivate: [authGuard, requiresPermission('order.add')] },
   { path: 'portfolio', component: InvestorComponent, title: 'Portfolio', canActivate: [authGuard, requiresPermission('investor.view')] },
   { path: 'analytics', loadComponent: () => import('./features/analytics/analytics.component').then(m => m.AnalyticsComponent), title: 'Analytics', canActivate: [authGuard, requiresPermission('investor.view')] },
+  { path: 'logs', loadComponent: () => import('./features/logs/logs.component').then(m => m.LogsComponent), title: 'Application Logs', canActivate: [authGuard, requiresLogsAccessGuard] },
 
   { path: 'dashboard', component: DashboardComponent, title: 'Dashboard', canActivate: [authGuard] },
 
