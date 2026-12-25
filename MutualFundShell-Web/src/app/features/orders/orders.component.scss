@@ -56,7 +56,7 @@ input.date-filter {
 }
 .btn-gold:hover { background: rgba(192,138,46,0.15); }
 
-.stat-strip { display: grid; grid-template-columns: repeat(5, 1fr); gap: 14px; }
+.stat-strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(155px, 1fr)); gap: 14px; }
 .stat-card { background: rgba(255,255,255,0.045); border: 1px solid rgba(255,255,255,0.09); border-radius: 8px; padding: 14px 16px; }
 .stat-card-label { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: #AEB8D2; margin-bottom: 6px; }
 .stat-card-value { font-size: 20px; font-weight: 600; font-family: 'IBM Plex Mono', monospace; }
@@ -71,14 +71,16 @@ input.date-filter {
 .section-sub { font-size: 12.5px; color: var(--text-muted); }
 
 // ===== SCHEME-WISE SUMMARY CARDS =====
-.scheme-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; }
+.scheme-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(275px, 1fr)); gap: 14px; }
 .scheme-card {
+  display: flex; flex-direction: column; justify-content: space-between; gap: 10px;
   background: var(--paper); border: 1px solid var(--line-soft); border-left: 3px solid var(--gold); border-radius: 6px;
   padding: 14px 16px; cursor: pointer; transition: box-shadow .15s ease, border-color .15s ease;
 }
 .scheme-card:hover { box-shadow: 0 4px 14px rgba(27,42,74,0.08); }
 .scheme-card.active { border-left-color: var(--ink); box-shadow: 0 0 0 1px var(--ink) inset; }
-.scheme-card-name { font-family: 'Fraunces', serif; font-weight: 600; font-size: 14px; margin-bottom: 8px; }
+.scheme-card-name { font-family: 'Fraunces', serif; font-weight: 600; font-size: 14px; line-height: 1.35; }
+.scheme-card-metrics { display: flex; flex-direction: column; gap: 3px; margin-top: auto; }
 .scheme-card-row { display: flex; justify-content: space-between; font-size: 12px; color: var(--text-muted); }
 .scheme-card-row b { color: var(--ink); font-family: 'IBM Plex Mono', monospace; font-weight: 600; }
 

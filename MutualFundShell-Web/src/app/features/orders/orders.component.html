@@ -88,9 +88,11 @@
           <div class="scheme-card" *ngFor="let s of schemeSummaries"
                [class.active]="schemeFilter === s.schemeCode"
                (click)="selectSchemeCard(s.schemeCode)">
-            <div class="scheme-card-name">{{ s.schemeName }}</div>
-            <div class="scheme-card-row"><span>Invested</span><b>₹{{ s.invested | number:'1.2-2' }}</b></div>
-            <div class="scheme-card-row"><span>Orders</span><b>{{ s.count }}</b></div>
+            <div class="scheme-card-name" [title]="s.schemeName">{{ s.schemeName }}</div>
+            <div class="scheme-card-metrics">
+              <div class="scheme-card-row"><span>Invested</span><b>₹{{ s.invested | number:'1.2-2' }}</b></div>
+              <div class="scheme-card-row"><span>Orders</span><b>{{ s.count }}</b></div>
+            </div>
           </div>
         </ng-container>
         <ng-template #noSchemes>
