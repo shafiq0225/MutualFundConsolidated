@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 using MutualFund.Auth.Application.DTOs.Permission;
 using MutualFund.Auth.Application.UseCases.Commands;
 using MutualFund.Auth.Application.UseCases.Queries;
+using MutualFund.ConsolidatedAPI.Modules.Logs;
 using System.Security.Claims;
 
 namespace MutualFund.Auth.API.Controllers
@@ -16,17 +17,20 @@ namespace MutualFund.Auth.API.Controllers
         private readonly AssignPermissionCommand _assignCommand;
         private readonly RevokePermissionCommand _revokeCommand;
         private readonly GetUsersQuery _usersQuery;
+        private readonly IAppLogQueue? _logQueue;
 
         public PermissionController(
             GetPermissionsQuery query,
             AssignPermissionCommand assignCommand,
             RevokePermissionCommand revokeCommand,
-            GetUsersQuery usersQuery)
+            GetUsersQuery usersQuery,
+            IAppLogQueue? logQueue = null)
         {
             _query = query;
             _assignCommand = assignCommand;
             _revokeCommand = revokeCommand;
             _usersQuery = usersQuery;
+            _logQueue = logQueue;
         }
 
         /// <summary>
@@ -62,6 +66,8 @@ namespace MutualFund.Auth.API.Controllers
             await _assignCommand.ExecuteAsync(
                 dto.UserId, dto.PermissionCode, adminId);
 
+            _logQueue.RecordControllerActivity(HttpContext, "PERMISSION_GRANTED", "Admin", dto.UserId, null, $"Granted permission '{dto.PermissionCode}'");
+
             return Ok(new
             {
                 message = $"Permission '{dto.PermissionCode}' " +
@@ -81,6 +87,8 @@ namespace MutualFund.Auth.API.Controllers
             var adminId = GetCurrentUserId();
             await _revokeCommand.ExecuteAsync(
                 dto.UserId, dto.PermissionCode, adminId);
+
+            _logQueue.RecordControllerActivity(HttpContext, "PERMISSION_REVOKED", "Admin", dto.UserId, null, $"Revoked permission '{dto.PermissionCode}'");
 
             return Ok(new
             {

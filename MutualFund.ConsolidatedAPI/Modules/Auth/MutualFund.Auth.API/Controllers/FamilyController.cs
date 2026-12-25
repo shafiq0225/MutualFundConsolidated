@@ -4,6 +4,7 @@ using System.Security.Claims;
 using MutualFund.Auth.Application.DTOs.Family;
 using MutualFund.Auth.Application.UseCases.Commands;
 using MutualFund.Auth.Application.UseCases.Queries;
+using MutualFund.ConsolidatedAPI.Modules.Logs;
 
 namespace MutualFund.Auth.API.Controllers
 {
@@ -18,17 +19,20 @@ namespace MutualFund.Auth.API.Controllers
         private readonly CreateFamilyGroupCommand _createCommand;
         private readonly AddFamilyMemberCommand _addMemberCommand;
         private readonly RemoveFamilyMemberCommand _removeMemberCommand;
+        private readonly IAppLogQueue? _logQueue;
 
         public FamilyController(
             GetFamilyGroupsQuery query,
             CreateFamilyGroupCommand createCommand,
             AddFamilyMemberCommand addMemberCommand,
-            RemoveFamilyMemberCommand removeMemberCommand)
+            RemoveFamilyMemberCommand removeMemberCommand,
+            IAppLogQueue? logQueue = null)
         {
             _query = query;
             _createCommand = createCommand;
             _addMemberCommand = addMemberCommand;
             _removeMemberCommand = removeMemberCommand;
+            _logQueue = logQueue;
         }
 
         /// <summary>
@@ -60,6 +64,7 @@ namespace MutualFund.Auth.API.Controllers
         {
             var adminId = GetCurrentUserId();
             var result = await _createCommand.ExecuteAsync(dto, adminId);
+            _logQueue.RecordControllerActivity(HttpContext, "FAMILY_CREATED", "Admin", dto.HeadUserId, result.HeadUserName, $"Created family group '{result.GroupName}'");
             return CreatedAtAction(
                 nameof(GetById),
                 new { groupId = result.Id },
@@ -77,6 +82,15 @@ namespace MutualFund.Auth.API.Controllers
             var adminId = GetCurrentUserId();
             var result = await _addMemberCommand.ExecuteAsync(
                 groupId, dto, adminId);
+            var addedMemberName = result.AllMembers
+                .FirstOrDefault(m => string.Equals(m.UserId, dto.UserId, StringComparison.OrdinalIgnoreCase))?.FullName;
+            _logQueue.RecordControllerActivity(
+                HttpContext,
+                "FAMILY_MEMBER_ADDED",
+                "Admin",
+                dto.UserId,
+                addedMemberName,
+                $"Added {addedMemberName ?? dto.UserId} to family group #{groupId} ({result.GroupName}) as {dto.RelationshipType}");
             return Ok(result);
         }
 
@@ -90,6 +104,8 @@ namespace MutualFund.Auth.API.Controllers
             var adminId = GetCurrentUserId();
             await _removeMemberCommand.ExecuteAsync(
                 groupId, userId, adminId);
+
+            _logQueue.RecordControllerActivity(HttpContext, "FAMILY_MEMBER_REMOVED", "Admin", userId, null, $"Removed member from family group #{groupId}");
 
             return Ok(new
             {

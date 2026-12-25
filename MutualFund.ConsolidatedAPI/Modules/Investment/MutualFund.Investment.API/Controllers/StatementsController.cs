@@ -1,3 +1,4 @@
+using MutualFund.ConsolidatedAPI.Modules.Logs;
 using MutualFund.Investment.Application.Statements.Commands;
 using MutualFund.Investment.Application.Statements.Dtos;
 using MutualFund.Investment.Application.Statements.Queries;
@@ -14,17 +15,20 @@ namespace MutualFund.Investment.API.Controllers
         private readonly GetStatementsQuery _getStatements;
         private readonly DownloadStatementQuery _downloadStatement;
         private readonly ILogger<StatementsController> _logger;
+        private readonly IAppLogQueue? _logQueue;
 
         public StatementsController(
             UploadStatementCommand uploadStatement,
             GetStatementsQuery getStatements,
             DownloadStatementQuery downloadStatement,
-            ILogger<StatementsController> logger)
+            ILogger<StatementsController> logger,
+            IAppLogQueue? logQueue = null)
         {
             _uploadStatement = uploadStatement;
             _getStatements = getStatements;
             _downloadStatement = downloadStatement;
             _logger = logger;
+            _logQueue = logQueue;
         }
 
         // ── GET /api/statements ────────────────────────────────────
@@ -114,6 +118,14 @@ namespace MutualFund.Investment.API.Controllers
                 "Content-Disposition",
                 $"inline; filename=\"{file.FileName}\"");
 
+            _logQueue.RecordControllerActivity(
+                HttpContext,
+                "STATEMENT_VIEWED",
+                "Orders",
+                null,
+                null,
+                $"Viewed PDF statement #{id} ({file.FileName})");
+
             return File(file.FileStream, file.ContentType);
         }
 
@@ -163,6 +175,14 @@ namespace MutualFund.Investment.API.Controllers
 
             if (!result.IsSuccess)
                 return BadRequest(new { error = result.ErrorMessage });
+
+            _logQueue.RecordControllerActivity(
+                HttpContext,
+                "STATEMENT_UPLOADED",
+                "Orders",
+                result.Data!.InvestorUserId,
+                result.Data.InvestorName,
+                $"Uploaded PDF '{result.Data.FileName}' for order {result.Data.OrderNumber} ({result.Data.SchemeName})");
 
             return Ok(result.Data);
         }

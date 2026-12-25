@@ -1,10 +1,11 @@
-import { Component, inject } from '@angular/core';
+import { Component, computed, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { RouterLink, Router, NavigationEnd } from '@angular/router';
 import { filter, map, startWith } from 'rxjs';
-import { toSignal } from '@angular/core/rxjs-interop';
+import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { LayoutStateService } from '../../core/services/layout-state.service';
 import { AuthCookieService } from '../../core/services/auth-cookie.service';
+import { LogsService } from '../../core/services/logs.service';
 
 interface NavItem {
   label: string;
@@ -32,6 +33,7 @@ interface NavItem {
 export class SidebarComponent {
   readonly layout = inject(LayoutStateService);
   private readonly authCookie = inject(AuthCookieService);
+  private readonly logsService = inject(LogsService);
   private readonly router = inject(Router);
 
   private readonly allNavItems: NavItem[] = [
@@ -44,20 +46,41 @@ export class SidebarComponent {
     { label: 'Orders', icon: 'fa-receipt', route: '/orders', soon: false, requiresPermission: 'order.view' },
     { label: 'Sanity Check', icon: 'fa-shield-halved', route: '/order-sanity-check', soon: false, requiresPermission: 'order.view' },
     { label: 'Portfolio', icon: 'fa-wallet', route: '/portfolio', soon: false, requiresPermission: 'investor.view' },
-    { label: 'Analytics', icon: 'fa-chart-column', route: '/analytics', soon: false, requiresPermission: 'investor.view' }
+    { label: 'Analytics', icon: 'fa-chart-column', route: '/analytics', soon: false, requiresPermission: 'investor.view' },
+    { label: 'Logs', icon: 'fa-clipboard-list', route: '/logs', soon: false, requiresPermission: 'logs.view' }
   ];
 
-  // Recomputed on every NavigationEnd — same reasoning as TopbarComponent's
-  // `user` signal: a plain one-time field read wouldn't reflect login (or
-  // an Admin granting/revoking scheme.manage) without a hard refresh.
-  navItems = toSignal(
+  // Triggered on every NavigationEnd AND re-evaluated reactively when live logs access signal changes.
+  private readonly navTick = toSignal(
     this.router.events.pipe(
       filter((e): e is NavigationEnd => e instanceof NavigationEnd),
       startWith(null),
-      map(() => this.visibleNavItems())
+      map(() => Date.now())
     ),
-    { initialValue: this.visibleNavItems() }
+    { initialValue: 0 }
   );
+
+  constructor() {
+    this.router.events
+      .pipe(
+        filter((e): e is NavigationEnd => e instanceof NavigationEnd),
+        startWith(null),
+        takeUntilDestroyed()
+      )
+      .subscribe(() => {
+        if (!this.authCookie.getUser()) {
+          this.logsService.reset();
+        } else if (!this.authCookie.isAdmin()) {
+          this.logsService.refreshLiveAccess().subscribe();
+        }
+      });
+  }
+
+  navItems = computed(() => {
+    this.navTick();
+    this.logsService.liveCanViewLogs();
+    return this.visibleNavItems();
+  });
 
   currentUrl = toSignal(
     this.router.events.pipe(
@@ -77,10 +100,13 @@ export class SidebarComponent {
   }
 
   private visibleNavItems(): NavItem[] {
-    return this.allNavItems.filter(
-      (item) =>
-        (!item.adminOnly || this.authCookie.isAdmin()) &&
-        (!item.requiresPermission || this.authCookie.canManage(item.requiresPermission))
-    );
+    return this.allNavItems.filter((item) => {
+      if (item.adminOnly && !this.authCookie.isAdmin()) return false;
+      if (!item.requiresPermission) return true;
+      if (item.requiresPermission === 'logs.view') {
+        return this.logsService.canDisplayNavItem();
+      }
+      return this.authCookie.canManage(item.requiresPermission);
+    });
   }
 }

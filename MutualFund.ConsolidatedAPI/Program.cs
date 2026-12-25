@@ -59,11 +59,27 @@ builder.Services.AddScoped<MutualFund.ConsolidatedAPI.Modules.Messaging.Services
 builder.Services.AddScoped<MutualFund.ConsolidatedAPI.Modules.Messaging.Services.WhatsAppService>();
 builder.Services.AddScoped<MutualFund.ConsolidatedAPI.Modules.Messaging.Tools.MessagingMcpTools>();
 
+var readOnlyDbMode = builder.Configuration.GetValue<bool>("Database:ReadOnlyMode");
+
 // ── Background Workers ─────────────────────────────────────────────
 builder.Services.AddSingleton<MutualFundNav.API.Services.NavSyncCoordinator>();
-builder.Services.AddHostedService<NavDownloadWorker>();
-builder.Services.AddHostedService<HistoricalNavBackfillWorker>();
-builder.Services.AddHostedService<MutualFund.ConsolidatedAPI.Modules.Messaging.Workers.DailyDigestWorker>();
+if (!readOnlyDbMode)
+{
+    builder.Services.AddHostedService<NavDownloadWorker>();
+    builder.Services.AddHostedService<HistoricalNavBackfillWorker>();
+    builder.Services.AddHostedService<MutualFund.ConsolidatedAPI.Modules.Messaging.Workers.DailyDigestWorker>();
+}
+
+// ── Unified Logs & Audit Services ─────────────────────────────────
+builder.Services.AddSingleton<MutualFund.ConsolidatedAPI.Modules.Logs.AppLogQueue>();
+builder.Services.AddSingleton<MutualFund.ConsolidatedAPI.Modules.Logs.IAppLogQueue>(
+    sp => sp.GetRequiredService<MutualFund.ConsolidatedAPI.Modules.Logs.AppLogQueue>());
+if (!readOnlyDbMode)
+{
+    builder.Services.AddHostedService<MutualFund.ConsolidatedAPI.Modules.Logs.AppLogWriterHostedService>();
+}
+builder.Services.AddScoped<MutualFund.ConsolidatedAPI.Modules.Logs.LogsQueryService>();
+builder.Services.AddScoped<Microsoft.AspNetCore.Authorization.IAuthorizationHandler, MutualFund.ConsolidatedAPI.Modules.Logs.LogsViewAuthorizationHandler>();
 
 // ── JWT Authentication ────────────────────────────────────────────
 var jwtSection = builder.Configuration.GetSection("JwtSettings");
@@ -179,6 +195,10 @@ builder.Services.AddAuthorization(options =>
             (ctx.User.HasClaim("role", "Employee") &&
              ctx.User.HasClaim("permissions", "investor.view") &&
              ctx.User.HasClaim("permissions", "investor.snapshot"))));
+
+    // Logs & Diagnostics — Admin always passes; non-Admin verified live via userpermissions
+    options.AddPolicy("CanViewLogs", policy =>
+        policy.Requirements.Add(new MutualFund.ConsolidatedAPI.Modules.Logs.LogsViewRequirement()));
 });
 
 // ── Swagger ───────────────────────────────────────────────────────
@@ -241,8 +261,14 @@ builder.Services.AddCors(options =>
 var app = builder.Build();
 
 // ── Auto-migrate databases on startup ─────────────────────────────
-using (var scope = app.Services.CreateScope())
+if (readOnlyDbMode)
 {
+    Log.Warning("STRICT READ-ONLY DB MODE ENABLED: Startup migrations, seeding, background workers, and DB writes are disabled.");
+}
+else
+{
+    using (var scope = app.Services.CreateScope())
+    {
     // 1. Auth Database
     try
     {
@@ -256,7 +282,8 @@ using (var scope = app.Services.CreateScope())
             new MutualFund.Auth.Domain.Entities.Permission { Code = "order.view", Name = "Manage Orders", Description = "View and manage orders", CreatedAt = DateTime.UtcNow },
             new MutualFund.Auth.Domain.Entities.Permission { Code = "order.add", Name = "Add Orders", Description = "Log new orders", CreatedAt = DateTime.UtcNow },
             new MutualFund.Auth.Domain.Entities.Permission { Code = "investor.view", Name = "Manage Investor Reports", Description = "View investor/portfolio reports", CreatedAt = DateTime.UtcNow },
-            new MutualFund.Auth.Domain.Entities.Permission { Code = "investor.snapshot", Name = "Run Investor Snapshot", Description = "Run investor portfolio snapshot job", CreatedAt = DateTime.UtcNow }
+            new MutualFund.Auth.Domain.Entities.Permission { Code = "investor.snapshot", Name = "Run Investor Snapshot", Description = "Run investor portfolio snapshot job", CreatedAt = DateTime.UtcNow },
+            new MutualFund.Auth.Domain.Entities.Permission { Code = "logs.view", Name = "View Application Logs", Description = "Access API/error logs, member activity, and job logs", CreatedAt = DateTime.UtcNow }
         };
 
         foreach (var perm in newPerms)
@@ -398,6 +425,7 @@ using (var scope = app.Services.CreateScope())
         Log.Error(ex, "Failed to migrate NAV database.");
     }
 }
+}
 
 var deployMetaAttr = typeof(Program).Assembly
     .GetCustomAttributes(typeof(System.Reflection.AssemblyMetadataAttribute), false)
@@ -424,6 +452,9 @@ var apiStartedAtIst = startedUtc.ToOffset(istOffset).ToString("dd MMM yyyy, hh:m
 // and returns JSON error responses to the frontend. Do NOT put
 // UseDeveloperExceptionPage before it — that intercepts exceptions first
 // and returns HTML, breaking the frontend's JSON error parsing.
+// RequestLoggingMiddleware wraps the full pipeline (after CORS/Auth execute inside next)
+// so status codes, errors, actors, and latency are captured cleanly without blocking responses.
+app.UseMiddleware<MutualFund.ConsolidatedAPI.Modules.Logs.RequestLoggingMiddleware>();
 app.UseMiddleware<GlobalExceptionMiddleware>();
 
 app.UseResponseCompression();
@@ -458,6 +489,10 @@ app.MapGet("/health", () => Results.Ok(new
 
 app.UseAuthentication();
 app.UseAuthorization();
+if (readOnlyDbMode)
+{
+    app.UseMiddleware<MutualFund.ConsolidatedAPI.Modules.Logs.ReadOnlyHttpGuardMiddleware>();
+}
 app.UseMiddleware<MutualFund.Auth.API.Middleware.ReadOnlyDemoMiddleware>();
 
 app.MapControllers();

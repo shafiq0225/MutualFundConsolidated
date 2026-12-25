@@ -17,7 +17,9 @@ namespace MutualFund.Investment.Infrastructure
             IConfiguration configuration)
         {
             // ── Database ───────────────────────────────────────────
+            var readOnlyDb = configuration.GetValue<bool>("Database:ReadOnlyMode");
             services.AddDbContext<InvestmentDbContext>(options =>
+            {
                 options.UseMySql(
                     configuration.GetConnectionString("DefaultConnection"),
                     new MySqlServerVersion(new Version(8, 0, 35)),
@@ -32,7 +34,10 @@ namespace MutualFund.Investment.Infrastructure
                             maxRetryCount: 5,
                             maxRetryDelay: TimeSpan.FromSeconds(30),
                             errorNumbersToAdd: null);
-                    }));
+                    });
+                if (readOnlyDb)
+                    options.AddInterceptors(MutualFund.ConsolidatedAPI.Modules.Logs.ReadOnlyEfCommandInterceptor.Instance);
+            });
 
             // ── Unit of Work + Repositories ────────────────────────
             services.AddScoped<IUnitOfWork, UnitOfWork>();
@@ -60,17 +65,20 @@ namespace MutualFund.Investment.Infrastructure
             // called from anywhere, and Quartz itself was never registered
             // in the DI container — so PortfolioSnapshotJob never ran, on
             // any schedule, regardless of SnapshotScheduleTime's value.
-            services.AddQuartz(q =>
+            if (!readOnlyDb)
             {
-                QuartzConfiguration.ConfigureJobs(q, configuration);
-            });
+                services.AddQuartz(q =>
+                {
+                    QuartzConfiguration.ConfigureJobs(q, configuration);
+                });
 
-            services.AddQuartzHostedService(opts =>
-            {
-                // Waits for running jobs to finish before shutdown
-                // instead of aborting them mid-execution.
-                opts.WaitForJobsToComplete = true;
-            });
+                services.AddQuartzHostedService(opts =>
+                {
+                    // Waits for running jobs to finish before shutdown
+                    // instead of aborting them mid-execution.
+                    opts.WaitForJobsToComplete = true;
+                });
+            }
 
             return services;
         }

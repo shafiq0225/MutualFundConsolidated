@@ -4,6 +4,7 @@ using MutualFund.Auth.Application.DTOs.User;
 using MutualFund.Auth.Application.UseCases.Commands;
 using MutualFund.Auth.Application.UseCases.Queries;
 using MutualFund.Auth.Domain.Enums;
+using MutualFund.ConsolidatedAPI.Modules.Logs;
 using System.Security.Claims;
 
 namespace MutualFund.Auth.API.Controllers
@@ -17,17 +18,20 @@ namespace MutualFund.Auth.API.Controllers
         private readonly ApproveUserCommand _approveCommand;
         private readonly RejectUserCommand _rejectCommand;
         private readonly UpdateRoleCommand _updateRoleCommand;
+        private readonly IAppLogQueue? _logQueue;
 
         public UserController(
             GetUsersQuery query,
             ApproveUserCommand approveCommand,
             RejectUserCommand rejectCommand,
-            UpdateRoleCommand updateRoleCommand)
+            UpdateRoleCommand updateRoleCommand,
+            IAppLogQueue? logQueue = null)
         {
             _query = query;
             _approveCommand = approveCommand;
             _rejectCommand = rejectCommand;
             _updateRoleCommand = updateRoleCommand;
+            _logQueue = logQueue;
         }
 
         /// <summary>
@@ -74,6 +78,7 @@ namespace MutualFund.Auth.API.Controllers
         {
             var adminId = GetCurrentUserId();
             var result = await _approveCommand.ExecuteAsync(userId, adminId);
+            _logQueue.RecordControllerActivity(HttpContext, "USER_APPROVED", "Admin", userId, result.FullName, $"Approved user {result.FullName}");
             return Ok(result);
         }
 
@@ -89,6 +94,7 @@ namespace MutualFund.Auth.API.Controllers
             var adminId = GetCurrentUserId();
             var result = await _rejectCommand.ExecuteAsync(
                 userId, adminId, dto.Reason);
+            _logQueue.RecordControllerActivity(HttpContext, "USER_REJECTED", "Admin", userId, result.FullName, $"Rejected/deactivated user {result.FullName}: {dto.Reason}");
             return Ok(result);
         }
 
@@ -105,6 +111,7 @@ namespace MutualFund.Auth.API.Controllers
             var adminId = GetCurrentUserId();
             var result = await _updateRoleCommand.ExecuteAsync(
                 userId, dto.NewRole, adminId);
+            _logQueue.RecordControllerActivity(HttpContext, "ROLE_CHANGED", "Admin", userId, result.FullName, $"Changed {result.FullName} role to {result.RoleName}");
             return Ok(result);
         }
 

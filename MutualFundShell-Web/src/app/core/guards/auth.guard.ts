@@ -1,6 +1,8 @@
 import { inject } from '@angular/core';
 import { CanActivateFn, Router } from '@angular/router';
+import { map } from 'rxjs';
 import { AuthCookieService } from '../services/auth-cookie.service';
+import { LogsService } from '../services/logs.service';
 
 // Mirrors MutualFundAuth-Web's own auth.guard.ts, but checks the shared
 // mf_access_token cookie (via AuthCookieService) instead of AuthService,
@@ -39,6 +41,29 @@ export function requiresPermission(code: string): CanActivateFn {
     return false;
   };
 }
+
+/**
+ * Live guard for `/logs`: Admin always passes immediately; non-Admin users
+ * are checked against `/api/logs/access` (`userpermissions`) so grants and
+ * revocations apply immediately without waiting for JWT refresh.
+ */
+export const requiresLogsAccessGuard: CanActivateFn = () => {
+  const authCookie = inject(AuthCookieService);
+  const logsService = inject(LogsService);
+  const router = inject(Router);
+
+  if (authCookie.isAdmin()) {
+    return true;
+  }
+
+  return logsService.refreshLiveAccess(true).pipe(
+    map((allowed) => {
+      if (allowed) return true;
+      router.navigate(['/dashboard']);
+      return false;
+    })
+  );
+};
 
 /** Gates an Admin-only route (e.g. Order Corrections). */
 export const adminOnlyGuard: CanActivateFn = () => {

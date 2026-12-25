@@ -17,8 +17,9 @@ publish/
 *.rsuser
 *.cache
 
-# Logs
-Logs/
+# Logs (anchored so Modules/Logs and features/logs source directories stay tracked)
+/Logs/
+/MutualFund.ConsolidatedAPI/Logs/
 *.log
 
 # Database files

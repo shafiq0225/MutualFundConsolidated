@@ -1,0 +1,417 @@
+@if (loading) {
+  <app-loading-spinner message="Loading application logs & audit trail..." />
+} @else {
+  <div class="logs-page">
+    @if (!isAdmin) {
+      <div class="delegated-banner">
+        <i class="fas fa-shield-halved"></i>
+        <span>
+          <strong>Delegated Log Access Active:</strong> Your account has been granted permission to inspect logs across family members.
+        </span>
+      </div>
+    }
+
+    <!-- Passbook Cover Band -->
+    <section class="passbook-cover">
+      <div class="cover-top">
+        <div>
+          <span class="eyebrow">
+            {{ isAdmin ? 'Admin Observability & Audit Ledger' : 'Delegated Observability & Audit Ledger' }}
+          </span>
+          <h1 class="display">Application Logs</h1>
+          <p>Inspect API request traces, 4xx/5xx failures, member activity, and background jobs across individual family members.</p>
+        </div>
+
+        <div class="cover-controls">
+          <div class="member-select-box">
+            <label for="logMemberSelect">Family Member</label>
+            <select
+              id="logMemberSelect"
+              class="cover-select"
+              [(ngModel)]="selectedMemberUserId"
+              (ngModelChange)="onMemberChange()"
+            >
+              <option value="all">All Family Members ({{ members.length }})</option>
+              @for (m of members; track m.userId) {
+                <option [value]="m.userId">{{ memberOptionLabel(m) }}</option>
+              }
+            </select>
+          </div>
+
+          @if (isAdmin) {
+            <button type="button" class="cover-btn" (click)="goToPermissions()" title="Grant or revoke log-viewing permission">
+              <i class="fas fa-key"></i> Manage Log Access
+            </button>
+          }
+
+          <button type="button" class="cover-btn secondary" [disabled]="refreshing" (click)="loadLogs(false)">
+            <i class="fas fa-rotate" [class.fa-spin]="refreshing"></i>
+            {{ refreshing ? 'Refreshing...' : 'Refresh' }}
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Summary KPI Strip -->
+    <div class="stat-strip">
+      <div class="stat-card tone-steel">
+        <span class="stat-label">API Requests</span>
+        <span class="stat-value mono">{{ apiData.totalCount }}</span>
+        <span class="stat-sub">Avg latency <strong class="mono">{{ apiData.avgDurationMs }} ms</strong></span>
+      </div>
+      <div class="stat-card tone-loss">
+        <span class="stat-label">Server Errors (5xx)</span>
+        <span class="stat-value mono err-val">{{ apiData.errorCount }}</span>
+        <span class="stat-sub">Click row to expand TraceId</span>
+      </div>
+      <div class="stat-card tone-gold">
+        <span class="stat-label">Warnings (4xx)</span>
+        <span class="stat-value mono warn-val">{{ apiData.warningCount }}</span>
+        <span class="stat-sub">Validation &amp; access denials</span>
+      </div>
+      <div class="stat-card tone-gain">
+        <span class="stat-label">Activity &amp; System</span>
+        <span class="stat-value mono gain-val">{{ activityData.totalCount + systemData.correctionTotal }}</span>
+        <span class="stat-sub">Scope: <strong>{{ selectedMemberLabel }}</strong></span>
+      </div>
+    </div>
+
+    <!-- Tabs + IST Range Note -->
+    <div class="tabs-bar">
+      <div class="tab-group">
+        <button type="button" class="tab-pill" [class.active]="activeTab === 'api'" (click)="switchTab('api')">
+          <i class="fas fa-server"></i> API &amp; Error Logs
+          <span class="count-chip mono">{{ apiData.totalCount }}</span>
+        </button>
+        <button type="button" class="tab-pill" [class.active]="activeTab === 'activity'" (click)="switchTab('activity')">
+          <i class="fas fa-users-viewfinder"></i> Member Activity &amp; Audit
+          <span class="count-chip mono">{{ activityData.totalCount }}</span>
+        </button>
+        <button type="button" class="tab-pill" [class.active]="activeTab === 'system'" (click)="switchTab('system')">
+          <i class="fas fa-gears"></i> Jobs &amp; Order Corrections
+          <span class="count-chip mono">{{ systemData.correctionTotal + systemData.jobTotal }}</span>
+        </button>
+      </div>
+      <span class="retention-note">
+        <i class="fas fa-clock"></i>
+        IST Range:
+        <strong class="mono">{{ fromDate || 'Earliest' }} &rarr; {{ toDate || 'Latest' }}</strong>
+        &middot; API logs retained 30d
+      </span>
+    </div>
+
+    <!-- Filter Bar (with Start Date -> End Date & Presets) -->
+    <div class="filter-card">
+      @if (activeTab === 'api') {
+        <select class="filter-select" [(ngModel)]="levelFilter" (ngModelChange)="onFilterSelectChange()">
+          <option value="all">All Levels</option>
+          <option value="Error">Errors Only (5xx)</option>
+          <option value="Warning">Warnings (4xx)</option>
+          <option value="Information">Success (2xx)</option>
+        </select>
+      }
+
+      @if (activeTab === 'activity') {
+        <select class="filter-select" [(ngModel)]="categoryFilter" (ngModelChange)="onFilterSelectChange()">
+          <option value="all">All Categories</option>
+          <option value="Auth">Auth</option>
+          <option value="Orders">Orders</option>
+          <option value="Portfolio">Portfolio</option>
+          <option value="Scheme">Scheme</option>
+          <option value="Admin">Admin &amp; Permissions</option>
+          <option value="System">System</option>
+        </select>
+      }
+
+      <input
+        type="text"
+        class="filter-input"
+        [(ngModel)]="searchQuery"
+        (ngModelChange)="onSearchInput()"
+        placeholder="Search endpoint, TraceId, member, error, action, or order #..."
+      />
+
+      <div class="date-range-group">
+        <div class="date-field">
+          <label for="logsFromDate">From</label>
+          <input
+            id="logsFromDate"
+            type="date"
+            class="date-input"
+            [ngModel]="fromDate"
+            (ngModelChange)="onDateChange('from', $event)"
+          />
+        </div>
+        <span class="date-arrow">&rarr;</span>
+        <div class="date-field">
+          <label for="logsToDate">To</label>
+          <input
+            id="logsToDate"
+            type="date"
+            class="date-input"
+            [ngModel]="toDate"
+            (ngModelChange)="onDateChange('to', $event)"
+          />
+        </div>
+        <div class="preset-group">
+          <button type="button" class="preset-chip" [class.active]="datePreset === 'today'" (click)="applyPresetDates('today')">Today</button>
+          <button type="button" class="preset-chip" [class.active]="datePreset === '7d'" (click)="applyPresetDates('7d')">7D</button>
+          <button type="button" class="preset-chip" [class.active]="datePreset === '30d'" (click)="applyPresetDates('30d')">30D</button>
+          <button type="button" class="preset-chip" [class.active]="datePreset === 'all'" (click)="applyPresetDates('all')">All</button>
+        </div>
+      </div>
+
+      <button type="button" class="btn-ghost" (click)="resetFilters()">Reset</button>
+    </div>
+
+    <!-- TAB 1: API & ERROR LOGS -->
+    @if (activeTab === 'api') {
+      <div class="table-card desktop-only">
+        <table>
+          <thead>
+            <tr>
+              <th>Time (IST)</th>
+              <th>Status</th>
+              <th>Request &amp; Outcome</th>
+              <th>Actor / Family Member</th>
+              <th>Latency</th>
+              <th>TraceId</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (row of apiData.items; track row.id) {
+              <tr class="log-row" (click)="toggleApiDetail(row)">
+                <td class="mono time-col">{{ row.timestampIst }}</td>
+                <td>
+                  <span class="badge" [ngClass]="statusBadgeClass(row.statusCode, row.level)">
+                    {{ row.statusCode }} {{ row.level }}
+                  </span>
+                </td>
+                <td>
+                  <div>
+                    <span class="method-tag">{{ row.method }}</span>
+                    <strong class="mono path-txt">{{ row.path }}</strong>
+                  </div>
+                  @if (row.message) {
+                    <div class="sub-line">{{ row.message }}</div>
+                  }
+                </td>
+                <td>
+                  <div class="actor-name">{{ row.actorName || 'Anonymous' }}</div>
+                  @if (row.targetInvestorName) {
+                    <div class="sub-line">For: {{ row.targetInvestorName }}</div>
+                  }
+                </td>
+                <td class="mono nowrap">{{ row.durationMs }} ms</td>
+                <td><span class="trace-chip mono">{{ row.traceId }}</span></td>
+              </tr>
+
+              @if (expandedApiId === row.id) {
+                <tr class="detail-row">
+                  <td colspan="6">
+                    <div class="detail-box">
+                      <div class="detail-kv"><label>Trace ID</label><span class="mono">{{ row.traceId }}</span></div>
+                      <div class="detail-kv"><label>Error Code</label><span class="mono">{{ row.errorCode || 'NONE' }}</span></div>
+                      <div class="detail-kv"><label>Query String</label><span class="mono">{{ row.queryString || '—' }}</span></div>
+                      @if (row.exceptionDetail) {
+                        <pre class="stack-pre mono">{{ row.exceptionDetail }}</pre>
+                      }
+                    </div>
+                  </td>
+                </tr>
+              }
+            } @empty {
+              <tr>
+                <td colspan="6" class="empty-cell">No API request logs match this family member, date range, or filter.</td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+
+      <div class="mobile-cards">
+        @for (row of apiData.items; track row.id) {
+          <div class="m-card" (click)="toggleApiDetail(row)">
+            <div class="m-top">
+              <span class="badge" [ngClass]="statusBadgeClass(row.statusCode, row.level)">{{ row.statusCode }} {{ row.level }}</span>
+              <span class="mono muted-sm">{{ row.durationMs }} ms</span>
+            </div>
+            <div>
+              <span class="method-tag">{{ row.method }}</span>
+              <strong class="mono path-txt">{{ row.path }}</strong>
+            </div>
+            @if (row.message) {
+              <div class="sub-line">{{ row.message }}</div>
+            }
+            <div class="m-meta">
+              <span>{{ row.actorName || 'Anonymous' }}@if (row.targetInvestorName) { &rarr; {{ row.targetInvestorName }} }</span>
+              <span class="mono">{{ row.timestampIst }}</span>
+            </div>
+            @if (expandedApiId === row.id && row.exceptionDetail) {
+              <pre class="stack-pre mono">{{ row.exceptionDetail }}</pre>
+            }
+          </div>
+        } @empty {
+          <div class="m-card empty-cell">No API request logs match this filter.</div>
+        }
+      </div>
+    }
+
+    <!-- TAB 2: MEMBER ACTIVITY & AUDIT -->
+    @if (activeTab === 'activity') {
+      <div class="table-card desktop-only">
+        <table>
+          <thead>
+            <tr>
+              <th>Time (IST)</th>
+              <th>Category</th>
+              <th>Action</th>
+              <th>Summary</th>
+              <th>Actor &rarr; Family Member</th>
+              <th>Client IP</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (act of activityData.items; track act.id) {
+              <tr class="log-row" (click)="toggleActivityDetail(act)">
+                <td class="mono time-col">{{ act.timestampIst }}</td>
+                <td><span class="badge badge-info">{{ act.category }}</span></td>
+                <td><span class="badge" [ngClass]="act.isSuccess ? 'badge-ok' : 'badge-err'">{{ act.actionType }}</span></td>
+                <td>{{ act.summary }}</td>
+                <td>
+                  <strong>{{ act.actorName || 'System' }}</strong>
+                  @if (act.targetUserName) {
+                    <span> &rarr; {{ act.targetUserName }}</span>
+                  }
+                </td>
+                <td class="mono muted-sm">{{ act.ipAddress || '—' }}</td>
+              </tr>
+            } @empty {
+              <tr>
+                <td colspan="6" class="empty-cell">No member activity logs match this family member, date range, or filter.</td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+
+      <div class="mobile-cards">
+        @for (act of activityData.items; track act.id) {
+          <div class="m-card">
+            <div class="m-top">
+              <span class="badge" [ngClass]="act.isSuccess ? 'badge-ok' : 'badge-err'">{{ act.actionType }}</span>
+              <span class="badge badge-info">{{ act.category }}</span>
+            </div>
+            <div class="m-summary">{{ act.summary }}</div>
+            <div class="m-meta">
+              <span>{{ act.actorName || 'System' }}@if (act.targetUserName) { &rarr; {{ act.targetUserName }} }</span>
+              <span class="mono">{{ act.timestampIst }}</span>
+            </div>
+          </div>
+        } @empty {
+          <div class="m-card empty-cell">No member activity logs match this filter.</div>
+        }
+      </div>
+    }
+
+    <!-- TAB 3: JOBS & ORDER CORRECTIONS -->
+    @if (activeTab === 'system') {
+      <div class="table-card desktop-only mb-16">
+        <table>
+          <thead>
+            <tr><th colspan="6" class="section-head">Order Correction Audit Logs (Filtered by Family Member &amp; Date Range)</th></tr>
+            <tr>
+              <th>Time (IST)</th>
+              <th>Order #</th>
+              <th>Action</th>
+              <th>Investor</th>
+              <th>Change Summary</th>
+              <th>Admin</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (c of systemData.correctionLogs; track c.id) {
+              <tr>
+                <td class="mono time-col">{{ c.createdAtIst }}</td>
+                <td class="mono"><strong>{{ c.orderNumber }}</strong></td>
+                <td><span class="badge badge-warn">{{ c.actionType }}</span></td>
+                <td><strong>{{ c.investorName || '—' }}</strong></td>
+                <td>
+                  <div>{{ c.changeSummary }}</div>
+                  <div class="sub-line">Reason: {{ c.reason }}</div>
+                </td>
+                <td>{{ c.adminName }}</td>
+              </tr>
+            } @empty {
+              <tr>
+                <td colspan="6" class="empty-cell">No order correction logs for this member or date range.</td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+
+      <div class="table-card desktop-only">
+        <table>
+          <thead>
+            <tr><th colspan="5" class="section-head">System Background Jobs (AMFI NAV Sync / Snapshots / Digest)</th></tr>
+            <tr>
+              <th>Job Name</th>
+              <th>Started (IST)</th>
+              <th>Duration</th>
+              <th>Status</th>
+              <th>Details / Error</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (j of systemData.jobLogs; track j.id) {
+              <tr>
+                <td class="mono"><strong>{{ j.jobName }}</strong></td>
+                <td class="mono time-col">{{ j.startedAtIst }}</td>
+                <td class="mono nowrap">{{ j.elapsedSeconds }}s</td>
+                <td><span class="badge" [ngClass]="j.isSuccess ? 'badge-ok' : 'badge-err'">{{ j.isSuccess ? 'Success' : 'Failed' }}</span></td>
+                <td>{{ j.errorMessage || j.details || '—' }}</td>
+              </tr>
+            } @empty {
+              <tr>
+                <td colspan="5" class="empty-cell">No background job executions in this date range.</td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+
+      <div class="mobile-cards">
+        @for (c of systemData.correctionLogs; track c.id) {
+          <div class="m-card">
+            <div class="m-top">
+              <strong class="mono">{{ c.orderNumber }}</strong>
+              <span class="badge badge-warn">{{ c.actionType }}</span>
+            </div>
+            <div class="m-summary">{{ c.investorName }}: {{ c.changeSummary }}</div>
+            <div class="m-meta">
+              <span>Admin: {{ c.adminName }}</span>
+              <span class="mono">{{ c.createdAtIst }}</span>
+            </div>
+          </div>
+        }
+        @for (j of systemData.jobLogs; track j.id) {
+          <div class="m-card">
+            <div class="m-top">
+              <strong class="mono">{{ j.jobName }}</strong>
+              <span class="badge" [ngClass]="j.isSuccess ? 'badge-ok' : 'badge-err'">{{ j.isSuccess ? 'Success' : 'Failed' }}</span>
+            </div>
+            <div class="m-summary">{{ j.errorMessage || j.details || 'Completed' }}</div>
+            <div class="m-meta">
+              <span class="mono">{{ j.elapsedSeconds }}s</span>
+              <span class="mono">{{ j.startedAtIst }}</span>
+            </div>
+          </div>
+        }
+        @if (!systemData.correctionLogs.length && !systemData.jobLogs.length) {
+          <div class="m-card empty-cell">No correction or job logs match this filter.</div>
+        }
+      </div>
+    }
+  </div>
+}
