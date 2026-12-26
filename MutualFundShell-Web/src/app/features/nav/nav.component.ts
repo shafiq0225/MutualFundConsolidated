@@ -5,15 +5,12 @@ import { Router } from '@angular/router';
 import { ToastrService } from 'ngx-toastr';
 
 import { NavService } from '../../core/services/nav.service';
-import { HolidayService } from '../../core/services/holiday.service';
 import {
   NavComparisonResponseDto,
   SchemeComparisonDto,
   NavHistoryDto
 } from '../../core/models/nav.model';
-import { HolidayStatusDto } from '../../core/models/holiday-status.model';
 
-import { HolidayBannerComponent } from '../../shared/components/holiday-banner/holiday-banner.component';
 import { LoadingSpinnerComponent } from '../../shared/components/loading-spinner/loading-spinner.component';
 import { NavGrowCountPipe } from '../../shared/pipes/nav-grow-count.pipe';
 
@@ -23,7 +20,6 @@ import { NavGrowCountPipe } from '../../shared/pipes/nav-grow-count.pipe';
   imports: [
     CommonModule,
     ReactiveFormsModule,
-    HolidayBannerComponent,
     LoadingSpinnerComponent,
     NavGrowCountPipe
   ],
@@ -40,34 +36,17 @@ export class NavComponent implements OnInit {
   endDate = new FormControl('');
   expandedSchemes = new Set<string>();
 
-  holidayStatus: HolidayStatusDto | null = null;
-
   constructor(
     private router: Router,
     private navService: NavService,
-    private holidayService: HolidayService,
     private toastr: ToastrService,
     private cdr: ChangeDetectorRef
   ) { }
 
   ngOnInit(): void {
-    this.loadHolidayStatus();
     this.loadDaily();
     this.searchCtrl.valueChanges
       .subscribe(() => this.applyFilter());
-  }
-
-  private loadHolidayStatus(): void {
-    this.holidayService.getStatus().subscribe({
-      next: (status) => {
-        // Only show banner if it's a holiday
-        this.holidayStatus = status.isHoliday ? status : null;
-        this.cdr.detectChanges();
-      },
-      error: () => {
-        // Silently ignore — banner simply won't show
-      }
-    });
   }
 
   loadDaily(): void {

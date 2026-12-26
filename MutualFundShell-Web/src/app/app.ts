@@ -8,22 +8,23 @@ import { LayoutStateService } from './core/services/layout-state.service';
 import { DeployMetadataService } from './core/services/deploy-metadata.service';
 import { DemoBannerComponent } from './shared/components/demo-banner/demo-banner.component';
 import { DailyUpdateBannerComponent } from './shared/components/daily-update-banner/daily-update-banner.component';
+import { HolidayBannerComponent } from './shared/components/holiday-banner/holiday-banner.component';
 
 // Routes that render full-bleed with no sidebar/topbar chrome. Written as
 // prefix checks so a future full-page auth route (password reset, etc.)
 // can opt in the same way — just add its prefix here.
 const CHROME_LESS_PREFIXES = ['/login', '/register'];
 
-// Valuation / P&L / NAV report routes where the pre-calculation notice is relevant.
-const DAILY_UPDATE_BANNER_PREFIXES = ['/dashboard', '/portfolio', '/analytics', '/nav-comparison'];
+// Valuation / P&L / NAV report routes where market holiday & pre-calculation notices apply.
+const VALUATION_BANNER_PREFIXES = ['/dashboard', '/portfolio', '/analytics', '/nav-comparison'];
 
 function isChromeLess(url: string): boolean {
   return CHROME_LESS_PREFIXES.some((prefix) => url.startsWith(prefix));
 }
 
-function isDailyUpdateBannerRoute(url: string): boolean {
+function isValuationBannerRoute(url: string): boolean {
   const cleanUrl = url.split('?')[0].split('#')[0];
-  return DAILY_UPDATE_BANNER_PREFIXES.some(
+  return VALUATION_BANNER_PREFIXES.some(
     (prefix) => cleanUrl === prefix || cleanUrl.startsWith(prefix + '/')
   );
 }
@@ -31,7 +32,7 @@ function isDailyUpdateBannerRoute(url: string): boolean {
 @Component({
   selector: 'shell-root',
   standalone: true,
-  imports: [RouterOutlet, SidebarComponent, TopbarComponent, DemoBannerComponent, DailyUpdateBannerComponent],
+  imports: [RouterOutlet, SidebarComponent, TopbarComponent, DemoBannerComponent, DailyUpdateBannerComponent, HolidayBannerComponent],
   templateUrl: './app.html',
   styleUrl: './app.scss',
   host: {
@@ -59,12 +60,12 @@ export class ShellRoot implements OnInit {
     { initialValue: !isChromeLess(this.router.url) }
   );
 
-  showDailyUpdateBanner = toSignal(
+  showValuationBanners = toSignal(
     this.router.events.pipe(
       filter((e): e is NavigationEnd => e instanceof NavigationEnd),
-      map((e) => isDailyUpdateBannerRoute(e.urlAfterRedirects)),
-      startWith(isDailyUpdateBannerRoute(this.router.url))
+      map((e) => isValuationBannerRoute(e.urlAfterRedirects)),
+      startWith(isValuationBannerRoute(this.router.url))
     ),
-    { initialValue: isDailyUpdateBannerRoute(this.router.url) }
+    { initialValue: isValuationBannerRoute(this.router.url) }
   );
 }

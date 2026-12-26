@@ -1,4 +1,5 @@
-﻿using MutualFund.Scheme.Application.DTOs;
+﻿using System.Globalization;
+using MutualFund.Scheme.Application.DTOs;
 using MutualFund.Scheme.Domain.Interfaces;
 using Microsoft.Extensions.Logging;
 
@@ -33,11 +34,12 @@ namespace MutualFund.Scheme.Application.UseCases.Queries
 
                 if (holiday is not null)
                 {
-                    var label = daysBack == 0
-                        ? "Today"
+                    var formattedDate = holiday.HolidayDate.ToString("dd MMM yyyy", CultureInfo.InvariantCulture);
+                    var message = daysBack == 0
+                        ? $"Today ({formattedDate}) is a market holiday. You are viewing previous trading day records."
                         : daysBack == 1
-                            ? "Yesterday"
-                            : holiday.HolidayDate.ToString("dd MMM yyyy");
+                            ? $"Yesterday ({formattedDate}) was a market holiday. You are viewing previous trading day records."
+                            : $"{holiday.HolidayDate.ToString("dddd", CultureInfo.InvariantCulture)}, {formattedDate} was a market holiday. You are viewing previous trading day records.";
 
                     _logger.LogInformation(
                         "Holiday detected for {Date} — daysBack={DaysBack}",
@@ -47,8 +49,7 @@ namespace MutualFund.Scheme.Application.UseCases.Queries
                     {
                         IsHoliday = true,
                         HolidayDate = holiday.HolidayDate,
-                        Message = $"{label} ({holiday.HolidayDate:dd MMM yyyy}) is a market holiday. " +
-                                  $"You are viewing previous trading day records."
+                        Message = message
                     };
                 }
 
