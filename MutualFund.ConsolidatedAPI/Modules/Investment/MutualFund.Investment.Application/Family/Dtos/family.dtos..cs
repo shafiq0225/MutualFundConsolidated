@@ -123,6 +123,8 @@ namespace MutualFund.Investment.Application.Family.Dtos
         /// </summary>
         public bool IsPartialPeriod { get; set; }   // ← NEW
         public string ActualFromDate { get; set; } = string.Empty; // ← NEW
+        public bool IsHoliday { get; set; }
+        public string? HolidayReason { get; set; }
     }
 
     // ── Screen 3 ───────────────────────────────────────────────────
@@ -178,5 +180,7 @@ namespace MutualFund.Investment.Application.Family.Dtos
         public bool HasData { get; set; }
         public bool IsPartialPeriod { get; set; }   // ← NEW
         public string ActualFromDate { get; set; } = string.Empty; // ← NEW
+        public bool IsHoliday { get; set; }
+        public string? HolidayReason { get; set; }
     }
 }

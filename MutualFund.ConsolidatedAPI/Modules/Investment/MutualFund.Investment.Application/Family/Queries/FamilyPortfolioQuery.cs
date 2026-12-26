@@ -1,3 +1,4 @@
+using System.Globalization;
 using MutualFund.Investment.Application.Family.Dtos;
 using MutualFund.Investment.Application.Portfolio.Dtos;
 using MutualFund.Investment.Application.Portfolio.Services;
@@ -85,11 +86,13 @@ namespace MutualFund.Investment.Application.Family.Queries
                 var fundNameTask = includeHoldings && _navRateService != null
                     ? _navRateService.GetLatestFundNamesAsync(schemeCodes)
                     : Task.FromResult(new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase));
+                var holidayTask = GetRecentHolidayMapAsync();
 
-                await Task.WhenAll(snapshotTask, navHistoryTask, fundNameTask);
+                await Task.WhenAll(snapshotTask, navHistoryTask, fundNameTask, holidayTask);
                 var snapshotMap = snapshotTask.Result;
                 var navHistoryMap = navHistoryTask.Result;
                 var fundNameMap = fundNameTask.Result;
+                var holidayMap = holidayTask.Result;
 
                 var memberGroups = holdingList
                     .GroupBy(h => new { h.InvestorUserId, h.InvestorName })
@@ -125,7 +128,7 @@ namespace MutualFund.Investment.Application.Family.Queries
                     if (includeHoldings)
                     {
                         memberCards = mh
-                            .Select(h => BuildHoldingCardDto(h, snapshotMap, navHistoryMap, fundNameMap))
+                            .Select(h => BuildHoldingCardDto(h, snapshotMap, navHistoryMap, fundNameMap, holidayMap))
                             .OrderBy(c => c.SchemeName)
                             .ToList();
                     }
@@ -151,7 +154,7 @@ namespace MutualFund.Investment.Application.Family.Queries
                         OneYear = CalcMemberPeriodReturn("1Y", 365, 1m, mh, snapshotMap, navHistoryMap),
                         ThreeYear = CalcMemberPeriodReturn("3Y", 1095, 3m, mh, snapshotMap, navHistoryMap),
                         FiveYear = CalcMemberPeriodReturn("5Y", 1825, 5m, mh, snapshotMap, navHistoryMap),
-                        ProgressiveDailyReturns = CalcProgressiveDailyReturnsForHoldings(mh, navHistoryMap),
+                        ProgressiveDailyReturns = CalcProgressiveDailyReturnsForHoldings(mh, navHistoryMap, holidayMap),
                         Holdings = memberCards
                     });
                 }
@@ -180,7 +183,7 @@ namespace MutualFund.Investment.Application.Family.Queries
                     DebtSchemeCount = dbt,
                     HybridSchemeCount = hyb,
                     FamilyYesterdayReturn = familyYesterday,
-                    ProgressiveDailyReturns = CalcProgressiveDailyReturnsForHoldings(holdingList, navHistoryMap),
+                    ProgressiveDailyReturns = CalcProgressiveDailyReturnsForHoldings(holdingList, navHistoryMap, holidayMap),
                     ReportDate = DateTime.Today,
                     Members = members.OrderBy(m => m.InvestorName).ToList()
                 };
@@ -218,14 +221,16 @@ namespace MutualFund.Investment.Application.Family.Queries
                 var fundNameTask = _navRateService != null
                     ? _navRateService.GetLatestFundNamesAsync(schemeCodes)
                     : Task.FromResult(new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase));
+                var holidayTask = GetRecentHolidayMapAsync();
 
-                await Task.WhenAll(snapshotTask, navHistoryTask, fundNameTask);
+                await Task.WhenAll(snapshotTask, navHistoryTask, fundNameTask, holidayTask);
                 var snapshotMap = snapshotTask.Result;
                 var navHistoryMap = navHistoryTask.Result;
                 var fundNameMap = fundNameTask.Result;
+                var holidayMap = holidayTask.Result;
 
                 var cards = holdingList
-                    .Select(h => BuildHoldingCardDto(h, snapshotMap, navHistoryMap, fundNameMap))
+                    .Select(h => BuildHoldingCardDto(h, snapshotMap, navHistoryMap, fundNameMap, holidayMap))
                     .ToList();
 
                 var totalInvested = cards.Sum(c => c.InvestedAmount);
@@ -273,7 +278,8 @@ namespace MutualFund.Investment.Application.Family.Queries
             Domain.Entities.Holding h,
             Dictionary<int, (decimal currentNAV, decimal currentValue)> snapshotMap,
             Dictionary<string, List<NavRecord>> navHistoryMap,
-            Dictionary<string, string> fundNameMap)
+            Dictionary<string, string> fundNameMap,
+            Dictionary<DateTime, string> holidayMap)
         {
             var hasSnap = snapshotMap.TryGetValue(h.Id, out var snap);
             var currentNAV = hasSnap ? snap.currentNAV : 0;
@@ -309,7 +315,7 @@ namespace MutualFund.Investment.Application.Family.Queries
                 OneYear = CalcQuickReturn("1Y", 365, 1m, navHistory, currentNAV, h.Units),
                 ThreeYear = CalcQuickReturn("3Y", 1095, 3m, navHistory, currentNAV, h.Units),
                 FiveYear = CalcQuickReturn("5Y", 1825, 5m, navHistory, currentNAV, h.Units),
-                ProgressiveDailyReturns = CalcProgressiveDailyReturnsForScheme(navHistory, h.Units)
+                ProgressiveDailyReturns = CalcProgressiveDailyReturnsForScheme(navHistory, h.Units, holidayMap)
             };
         }
 
@@ -331,12 +337,18 @@ namespace MutualFund.Investment.Application.Family.Queries
                 var currentNAV = snapshot?.CurrentNAV ?? 0;
                 var currentValue = snapshot?.CurrentValue ?? holding.InvestedAmount;
 
-                var navHistoryMap = await GetNavHistoryAsync(new List<string> { schemeCode });
+                var navHistoryTask = GetNavHistoryAsync(new List<string> { schemeCode });
+                var fundNamesTask = _navRateService != null
+                    ? _navRateService.GetLatestFundNamesAsync(new List<string> { schemeCode })
+                    : Task.FromResult(new Dictionary<string, string>());
+                var holidayTask = GetRecentHolidayMapAsync();
+                await Task.WhenAll(navHistoryTask, fundNamesTask, holidayTask);
+
+                var navHistoryMap = navHistoryTask.Result;
                 navHistoryMap.TryGetValue(schemeCode, out var navHistory);
                 var navList = navHistory ?? new List<NavRecord>();
-                var fundNameMap = _navRateService != null
-                    ? await _navRateService.GetLatestFundNamesAsync(new List<string> { schemeCode })
-                    : new Dictionary<string, string>();
+                var fundNameMap = fundNamesTask.Result;
+                var holidayMap = holidayTask.Result;
 
                 // Daily change
                 var previousNav = navList.Count >= 2 ? navList[1].NAV : 0;
@@ -405,7 +417,7 @@ namespace MutualFund.Investment.Application.Family.Queries
                     OneYear = CalcPeriodDetail("1 Year", 365, 1m, navList, currentNAV, holding.Units),
                     ThreeYear = CalcPeriodDetail("3 Year", 1095, 3m, navList, currentNAV, holding.Units),
                     FiveYear = CalcPeriodDetail("5 Year", 1825, 5m, navList, currentNAV, holding.Units),
-                    ProgressiveDailyReturns = CalcProgressiveDailyReturnsForScheme(navList, holding.Units)
+                    ProgressiveDailyReturns = CalcProgressiveDailyReturnsForScheme(navList, holding.Units, holidayMap)
                 });
             }
             catch (Exception ex)
@@ -595,12 +607,14 @@ namespace MutualFund.Investment.Application.Family.Queries
         }
 
         /// <summary>
-        /// Calculates the progressive daily return records for a list of holdings based on the 
-        /// day of week of the latest available NAV data (1 to 6 records maximum).
+        /// Builds the Weekly Progressive Daily Ledger for a list of holdings using a
+        /// Monday-through-current-weekday calendar walk (Option A), emitting Market Holiday
+        /// cards inline for non-trading holidays instead of skipping dates or pulling in prior-week rows.
         /// </summary>
         private List<QuickReturnDto> CalcProgressiveDailyReturnsForHoldings(
             List<Domain.Entities.Holding> holdings,
-            Dictionary<string, List<NavRecord>> navHistoryMap)
+            Dictionary<string, List<NavRecord>> navHistoryMap,
+            Dictionary<DateTime, string> holidayMap)
         {
             var list = new List<QuickReturnDto>();
             if (holdings == null || !holdings.Any()) return list;
@@ -616,61 +630,65 @@ namespace MutualFund.Investment.Application.Family.Queries
 
             if (latestNavDate == DateTime.MinValue) return list;
 
-            int nRecords;
-            switch (latestNavDate.DayOfWeek)
+            var weekDatesDesc = ResolveProgressiveWeekDates(latestNavDate, holidayMap);
+            foreach (var d in weekDatesDesc)
             {
-                case DayOfWeek.Monday: nRecords = 1; break;
-                case DayOfWeek.Tuesday: nRecords = 2; break;
-                case DayOfWeek.Wednesday: nRecords = 3; break;
-                case DayOfWeek.Thursday: nRecords = 4; break;
-                case DayOfWeek.Friday: nRecords = 5; break;
-                default: nRecords = 5; break;
-            }
+                if (holidayMap.TryGetValue(d, out var holidayDesc))
+                {
+                    list.Add(CreateHolidayQuickReturn(d, holidayDesc));
+                    continue;
+                }
 
-            for (int k = 0; k < nRecords; k++)
-            {
                 decimal valNew = 0;
                 decimal valOld = 0;
                 int covered = 0;
-                DateTime newDate = DateTime.MinValue;
                 DateTime oldDate = DateTime.MinValue;
 
                 foreach (var h in holdings)
                 {
-                    if (!navHistoryMap.TryGetValue(h.SchemeCode, out var navs) || navs == null || navs.Count <= k)
+                    if (!navHistoryMap.TryGetValue(h.SchemeCode, out var navs) || navs == null || navs.Count == 0)
                         continue;
 
-                    var navNew = navs[k].NAV;
-                    var navOld = (k + 1 < navs.Count) ? navs[k + 1].NAV : navs[k].NAV;
+                    int idx = FindExactDateIndexDesc(navs, d);
+                    if (idx < 0)
+                        continue;
 
-                    if (navs[k].NavDate > newDate) newDate = navs[k].NavDate;
-                    if (k + 1 < navs.Count && navs[k + 1].NavDate > oldDate) oldDate = navs[k + 1].NavDate;
+                    var navNew = navs[idx].NAV;
+                    var hasPrev = idx + 1 < navs.Count;
+                    var navOld = hasPrev ? navs[idx + 1].NAV : navs[idx].NAV;
+                    var prevDate = hasPrev ? navs[idx + 1].NavDate : navs[idx].NavDate;
+
+                    if (prevDate > oldDate) oldDate = prevDate;
 
                     valNew += h.Units * navNew;
                     valOld += h.Units * navOld;
                     covered++;
                 }
 
-                if (covered == 0 || valOld <= 0) break;
+                if (covered == 0)
+                {
+                    if (d < latestNavDate.Date)
+                        list.Add(CreateHolidayQuickReturn(d, "Market Holiday"));
+                    continue;
+                }
+
+                if (valOld <= 0) continue;
 
                 var gain = valNew - valOld;
                 var pct = Math.Round((gain / valOld) * 100, 4);
 
-                string oldStr = oldDate != DateTime.MinValue ? oldDate.ToString("dd MMM") : string.Empty;
-                string newStr = newDate != DateTime.MinValue ? newDate.ToString("ddd, dd MMM") : string.Empty;
-
-                string label = newStr;
-
                 list.Add(new QuickReturnDto
                 {
-                    Label = label,
+                    Label = d.ToString("ddd, dd MMM", CultureInfo.InvariantCulture),
                     ReturnPercent = pct,
                     PeriodGainAmount = Math.Round(gain, 2),
                     CagrPercent = 0,
                     IsPositive = gain >= 0,
                     HasData = true,
                     IsPartialPeriod = false,
-                    ActualFromDate = oldStr
+                    ActualFromDate = oldDate != DateTime.MinValue
+                        ? oldDate.ToString("dd MMM", CultureInfo.InvariantCulture)
+                        : string.Empty
                 });
             }
 
@@ -679,57 +697,139 @@ namespace MutualFund.Investment.Application.Family.Queries
 
         private List<QuickReturnDto> CalcProgressiveDailyReturnsForScheme(
             List<NavRecord>? navs,
-            decimal units)
+            decimal units,
+            Dictionary<DateTime, string> holidayMap)
         {
             var list = new List<QuickReturnDto>();
             if (navs == null || !navs.Any() || units <= 0) return list;
 
             var latestNavDate = navs[0].NavDate;
+            var weekDatesDesc = ResolveProgressiveWeekDates(latestNavDate, holidayMap);
 
-            int nRecords;
-            switch (latestNavDate.DayOfWeek)
+            foreach (var d in weekDatesDesc)
             {
-                case DayOfWeek.Monday: nRecords = 1; break;
-                case DayOfWeek.Tuesday: nRecords = 2; break;
-                case DayOfWeek.Wednesday: nRecords = 3; break;
-                case DayOfWeek.Thursday: nRecords = 4; break;
-                case DayOfWeek.Friday: nRecords = 5; break;
-                default: nRecords = 5; break;
-            }
+                if (holidayMap.TryGetValue(d, out var holidayDesc))
+                {
+                    list.Add(CreateHolidayQuickReturn(d, holidayDesc));
+                    continue;
+                }
 
-            for (int k = 0; k < nRecords; k++)
-            {
-                if (k >= navs.Count) break;
+                int idx = FindExactDateIndexDesc(navs, d);
+                if (idx < 0)
+                {
+                    if (d < latestNavDate.Date)
+                        list.Add(CreateHolidayQuickReturn(d, "Market Holiday"));
+                    continue;
+                }
 
-                var navNew = navs[k].NAV;
-                var navOld = (k + 1 < navs.Count) ? navs[k + 1].NAV : navs[k].NAV;
+                var navNew = navs[idx].NAV;
+                var hasPrev = idx + 1 < navs.Count;
+                var navOld = hasPrev ? navs[idx + 1].NAV : navs[idx].NAV;
+                var prevDate = hasPrev ? navs[idx + 1].NavDate : navs[idx].NavDate;
 
                 var valNew = units * navNew;
                 var valOld = units * navOld;
-                if (valOld <= 0) break;
+                if (valOld <= 0) continue;
 
                 var gain = valNew - valOld;
                 var pct = Math.Round((gain / valOld) * 100, 4);
 
-                string oldStr = (k + 1 < navs.Count) ? navs[k + 1].NavDate.ToString("dd MMM") : navs[k].NavDate.ToString("dd MMM");
-                string newStr = navs[k].NavDate.ToString("ddd, dd MMM");
-
-                string label = newStr;
-
                 list.Add(new QuickReturnDto
                 {
-                    Label = label,
+                    Label = d.ToString("ddd, dd MMM", CultureInfo.InvariantCulture),
                     ReturnPercent = pct,
                     PeriodGainAmount = Math.Round(gain, 2),
                     CagrPercent = 0,
                     IsPositive = gain >= 0,
                     HasData = true,
                     IsPartialPeriod = false,
-                    ActualFromDate = oldStr
+                    ActualFromDate = prevDate.ToString("dd MMM", CultureInfo.InvariantCulture)
                 });
             }
 
             return list;
+        }
+
+        private static List<DateTime> ResolveProgressiveWeekDates(
+            DateTime latestNavDate,
+            Dictionary<DateTime, string> holidayMap)
+        {
+            var todayIst = GetIstToday();
+            var currentMonday = GetThisMonday(todayIst);
+            var latestDate = latestNavDate.Date;
+
+            DateTime targetMonday;
+            DateTime capDate;
+
+            if (latestDate >= currentMonday)
+            {
+                targetMonday = currentMonday;
+                var friday = targetMonday.AddDays(4);
+                capDate = todayIst > friday ? friday : todayIst;
+            }
+            else
+            {
+                targetMonday = GetThisMonday(latestDate);
+                capDate = targetMonday.AddDays(4);
+            }
+
+            var dates = new List<DateTime>(5);
+            for (var d = capDate; d >= targetMonday; d = d.AddDays(-1))
+            {
+                if (d.DayOfWeek == DayOfWeek.Saturday || d.DayOfWeek == DayOfWeek.Sunday)
+                    continue;
+
+                if (d <= latestDate || holidayMap.ContainsKey(d))
+                    dates.Add(d);
+            }
+
+            return dates;
+        }
+
+        private static int FindExactDateIndexDesc(List<NavRecord> navListDesc, DateTime targetDate)
+        {
+            for (int i = 0; i < navListDesc.Count; i++)
+            {
+                var d = navListDesc[i].NavDate.Date;
+                if (d == targetDate) return i;
+                if (d < targetDate) break;
+            }
+            return -1;
+        }
+
+        private static QuickReturnDto CreateHolidayQuickReturn(DateTime date, string? reason) => new()
+        {
+            Label = date.ToString("ddd, dd MMM", CultureInfo.InvariantCulture),
+            ReturnPercent = 0,
+            PeriodGainAmount = 0,
+            CagrPercent = 0,
+            IsPositive = false,
+            HasData = false,
+            IsPartialPeriod = false,
+            ActualFromDate = string.Empty,
+            IsHoliday = true,
+            HolidayReason = string.IsNullOrWhiteSpace(reason) ? "Market Holiday" : reason.Trim()
+        };
+
+        private static DateTime GetIstToday()
+        {
+            try
+            {
+                var tz = TimeZoneInfo.FindSystemTimeZoneById("India Standard Time");
+                return TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, tz).Date;
+            }
+            catch
+            {
+                try
+                {
+                    var tz = TimeZoneInfo.FindSystemTimeZoneById("Asia/Kolkata");
+                    return TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, tz).Date;
+                }
+                catch
+                {
+                    return DateTime.UtcNow.AddHours(5.5).Date;
+                }
+            }
         }
 
         /// <summary>
@@ -1007,6 +1107,74 @@ namespace MutualFund.Investment.Application.Family.Queries
 
             _cache?.Set(cacheKey, result, TimeSpan.FromMinutes(30));
             return result;
+        }
+
+        private async Task<Dictionary<DateTime, string>> GetRecentHolidayMapAsync()
+        {
+            var todayIst = GetIstToday();
+            var cacheKey = $"WEEK_HOLIDAYS:v{_cacheState?.NavVersion ?? 1}:{todayIst:yyyyMMdd}";
+            if (_cache != null &&
+                _cache.TryGetValue(cacheKey, out Dictionary<DateTime, string>? cached) &&
+                cached != null)
+            {
+                return cached;
+            }
+
+            var result = new Dictionary<DateTime, string>();
+            var fromDate = todayIst.AddDays(-21);
+            var toDate = todayIst.AddDays(7);
+
+            try
+            {
+                using var conn = new MySqlConnection(_connString);
+                await conn.OpenAsync();
+
+                try
+                {
+                    var rows = await conn.QueryAsync<HolidayRow>(
+                        @"SELECT HolidayDate, COALESCE(NULLIF(TRIM(Description), ''), 'Market Holiday') AS Description
+                          FROM marketholidays
+                          WHERE HolidayDate >= @FromDate AND HolidayDate <= @ToDate",
+                        new { FromDate = fromDate, ToDate = toDate });
+                    foreach (var r in rows)
+                        result[r.HolidayDate.Date] = r.Description;
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogDebug(ex, "marketholidays query skipped or unavailable; checking schemeapimarketholidays.");
+                }
+
+                try
+                {
+                    var schemeRows = await conn.QueryAsync<DateTime>(
+                        @"SELECT HolidayDate
+                          FROM schemeapimarketholidays
+                          WHERE HolidayDate >= @FromDate AND HolidayDate <= @ToDate",
+                        new { FromDate = fromDate, ToDate = toDate });
+                    foreach (var dt in schemeRows)
+                    {
+                        if (!result.ContainsKey(dt.Date))
+                            result[dt.Date] = "Market Holiday";
+                    }
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogDebug(ex, "schemeapimarketholidays query skipped or unavailable.");
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Failed loading holiday calendar for progressive daily ledger.");
+            }
+
+            _cache?.Set(cacheKey, result, TimeSpan.FromMinutes(15));
+            return result;
+        }
+
+        private class HolidayRow
+        {
+            public DateTime HolidayDate { get; set; }
+            public string Description { get; set; } = string.Empty;
         }
 
         // ── Category / initials helpers ────────────────────────────

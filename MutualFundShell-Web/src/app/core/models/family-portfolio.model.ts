@@ -7,6 +7,8 @@ export interface QuickReturnDto {
   hasData: boolean;
   isPartialPeriod?: boolean;
   actualFromDate?: string;
+  isHoliday?: boolean;
+  holidayReason?: string | null;
 }
 
 export interface MemberSummaryDto {

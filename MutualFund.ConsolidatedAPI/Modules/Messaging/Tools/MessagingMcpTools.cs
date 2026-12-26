@@ -137,6 +137,16 @@ namespace MutualFund.ConsolidatedAPI.Modules.Messaging.Tools
 
                 foreach (var day in overviewResult.Data.ProgressiveDailyReturns)
                 {
+                    if (day.IsHoliday)
+                    {
+                        var reason = !string.IsNullOrWhiteSpace(day.HolidayReason) &&
+                                     !day.HolidayReason.Equals("Market Holiday", StringComparison.OrdinalIgnoreCase)
+                            ? $"Market Holiday ({day.HolidayReason})"
+                            : "Market Holiday";
+                        sb.AppendLine($"• <b>{day.Label}</b> : 📅 <i>{reason}</i>");
+                        continue;
+                    }
+
                     var isPos = day.PeriodGainAmount >= 0;
                     var icon = isPos ? "🟩" : "🟥";
                     var dayStr = isPos ? $"+₹ {day.PeriodGainAmount:N2}" : $"-₹ {Math.Abs(day.PeriodGainAmount):N2}";
