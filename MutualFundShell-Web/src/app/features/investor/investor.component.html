@@ -902,17 +902,67 @@
       </button>
     </div>
 
-    <div class="detail-header" *ngIf="selectedScheme">
-      <div>
-        <h2 class="detail-title">{{ selectedScheme.schemeName }}</h2>
-        <div class="detail-plan">{{ selectedScheme.fundName }}</div>
+    <div class="detail-hero-card" *ngIf="selectedScheme">
+      <div class="detail-identity">
+        <div>
+          <h2 class="detail-title">{{ selectedScheme.schemeName }}</h2>
+          <div class="detail-meta-row">
+            <span *ngIf="selectedScheme.fundName">{{ selectedScheme.fundName }}</span>
+            <span class="meta-dot" *ngIf="selectedScheme.fundName && detailOwnerNamesLabel">•</span>
+            <span class="meta-badge" *ngIf="detailOwnerNamesLabel">{{ detailOwnerNamesLabel }}</span>
+            <span class="meta-badge">
+              {{ detailHasActiveFilter
+                ? (filteredLedgerRows.length + ' of ' + ledgerRows.length + ' transactions')
+                : (filteredLedgerRows.length + (filteredLedgerRows.length === 1 ? ' transaction' : ' transactions')) }}
+            </span>
+            <span class="meta-badge" *ngIf="detailFolios.length > 0">
+              {{ detailFolios.length }} {{ detailFolios.length === 1 ? 'folio' : 'folios' }}
+            </span>
+          </div>
+        </div>
+        <div class="nav-pill-box" *ngIf="detailLatestNavInfo as navInfo">
+          <div>
+            <div class="nav-pill-label">Latest AMFI NAV</div>
+            <div class="nav-pill-date" *ngIf="navInfo.dateLabel">As of {{ navInfo.dateLabel | date:'dd MMM yyyy' }}</div>
+          </div>
+          <div class="nav-pill-val num">₹{{ navInfo.nav | number:'1.4-4' }}</div>
+        </div>
       </div>
+
+      <div class="detail-scope-banner" *ngIf="detailHasActiveFilter">
+        <span>Active filter ({{ detailActiveFilterLabel }}) — summary metrics reflect {{ filteredLedgerRows.length }} matching row(s).</span>
+        <button type="button" (click)="clearDetailFilters()">Clear filters</button>
+      </div>
+
       <div class="detail-summary">
-        <div><div class="cell-label">Invested</div><div class="cell-value num">₹{{ selectedScheme.investedAmount | number:'1.2-2' }}</div></div>
-        <div><div class="cell-label">Current</div><div class="cell-value num">₹{{ selectedScheme.currentValue | number:'1.2-2' }}</div></div>
-        <div><div class="cell-label">P&amp;L</div><div class="cell-value num" [style.color]="selectedScheme.gain >= 0 ? 'var(--gain)' : 'var(--loss)'">{{ selectedScheme.gain >= 0 ? '+' : '' }}₹{{ selectedScheme.gain | number:'1.2-2' }}</div></div>
-        <div><div class="cell-label">Change</div><div class="cell-value num" [style.color]="selectedScheme.gain >= 0 ? 'var(--gain)' : 'var(--loss)'">{{ selectedScheme.gainPercent >= 0 ? '+' : '' }}{{ selectedScheme.gainPercent | number:'1.2-2' }}%</div></div>
-        <div><div class="cell-label">XIRR (p.a.)</div><div class="cell-value num" [style.color]="xirrForScheme(selectedScheme.schemeCode) == null ? 'var(--text-muted)' : (xirrForScheme(selectedScheme.schemeCode)! >= 0 ? 'var(--gain)' : 'var(--loss)')">{{ formatSignedPercentXirr(xirrForScheme(selectedScheme.schemeCode)) }}</div></div>
+        <div class="kpi-tile">
+          <span class="kpi-label">Invested</span>
+          <span class="kpi-value num">₹{{ ledgerTotals.invested | number:'1.2-2' }}</span>
+          <span class="kpi-sub">Across {{ filteredLedgerRows.length }} matching {{ filteredLedgerRows.length === 1 ? 'row' : 'rows' }}</span>
+        </div>
+
+        <div class="kpi-tile">
+          <span class="kpi-label">Current Value</span>
+          <span class="kpi-value num">₹{{ ledgerTotals.currentValue | number:'1.2-2' }}</span>
+          <span class="kpi-sub">Folio-grouped valuation</span>
+        </div>
+
+        <div class="kpi-tile" [class.highlight-gain]="ledgerTotals.pnl >= 0" [class.highlight-loss]="ledgerTotals.pnl < 0">
+          <span class="kpi-label">Total Profit / Loss</span>
+          <span class="kpi-value num" [class.gain]="ledgerTotals.pnl >= 0" [class.loss]="ledgerTotals.pnl < 0">{{ ledgerTotals.pnl >= 0 ? '+' : '-' }}₹{{ (ledgerTotals.pnl < 0 ? -ledgerTotals.pnl : ledgerTotals.pnl) | number:'1.2-2' }}</span>
+          <span class="kpi-sub">Cumulative gain / loss</span>
+        </div>
+
+        <div class="kpi-tile" [class.highlight-gain]="ledgerTotals.pnl >= 0" [class.highlight-loss]="ledgerTotals.pnl < 0">
+          <span class="kpi-label">Return % &amp; XIRR</span>
+          <div class="return-inline">
+            <span class="kpi-value num" [class.gain]="ledgerTotals.pnl >= 0" [class.loss]="ledgerTotals.pnl < 0">{{ ledgerTotals.pct >= 0 ? '+' : '' }}{{ ledgerTotals.pct | number:'1.2-2' }}%</span>
+            <span class="ret-pill num" *ngIf="xirrForScheme(selectedScheme.schemeCode) as schXirr" [class.gain]="schXirr >= 0" [class.loss]="schXirr < 0">XIRR {{ formatSignedPercentXirr(schXirr) }}</span>
+          </div>
+          <span class="kpi-sub">
+            {{ detailHasActiveFilter ? 'Whole-scheme XIRR (unfiltered)' : 'p.a. annualized on scheme' }}
+          </span>
+        </div>
       </div>
     </div>
 
@@ -949,20 +999,72 @@
       </div>
     </div>
 
+    <!-- Folio Filter Chips & Ledger Toolbar -->
+    <div class="ledger-toolbar" *ngIf="selectedScheme && (detailFolios.length > 1 || ledgerRows.length > 0)">
+      <div class="folio-chips" *ngIf="detailFolios.length > 1">
+        <button
+          type="button"
+          class="folio-chip"
+          [class.active]="detailFolioFilter === 'all'"
+          (click)="setDetailFolio('all')">
+          All Folios ({{ detailDateFilteredCount }})
+        </button>
+        <button
+          type="button"
+          class="folio-chip"
+          *ngFor="let f of detailFolios"
+          [class.active]="detailFolioFilter === f.folio"
+          (click)="setDetailFolio(f.folio)">
+          Folio {{ f.folio }} ({{ f.count }})
+        </button>
+      </div>
+      <span class="ledger-sort-hint desktop-only">Click any column header to sort</span>
+    </div>
+
     <!-- Desktop Ledger Table View -->
     <div class="ledger-table-wrap desktop-only" *ngIf="selectedScheme">
       <table class="ledger">
         <thead>
           <tr>
-            <th>Date</th><th>Year</th><th>Invested (₹)</th><th>Purchase NAV</th>
-            <th>Units</th><th>Current NAV</th><th>Current Value (₹)</th>
-            <th>P&amp;L (₹)</th><th>%</th>
+            <th class="col-left sortable" (click)="toggleLedgerSort('date')">
+              Date <span class="sort-arrow" *ngIf="ledgerSortKey === 'date'">{{ ledgerSortDir === 'asc' ? '▴' : '▾' }}</span>
+            </th>
+            <th class="col-left sortable" (click)="toggleLedgerSort('year')">
+              Year <span class="sort-arrow" *ngIf="ledgerSortKey === 'year'">{{ ledgerSortDir === 'asc' ? '▴' : '▾' }}</span>
+            </th>
+            <th class="col-left sortable" *ngIf="detailHasMultipleInvestors" (click)="toggleLedgerSort('investor')">
+              Investor <span class="sort-arrow" *ngIf="ledgerSortKey === 'investor'">{{ ledgerSortDir === 'asc' ? '▴' : '▾' }}</span>
+            </th>
+            <th class="col-left sortable" (click)="toggleLedgerSort('folio')">
+              Folio <span class="sort-arrow" *ngIf="ledgerSortKey === 'folio'">{{ ledgerSortDir === 'asc' ? '▴' : '▾' }}</span>
+            </th>
+            <th class="sortable" (click)="toggleLedgerSort('invested')">
+              Invested (₹) <span class="sort-arrow" *ngIf="ledgerSortKey === 'invested'">{{ ledgerSortDir === 'asc' ? '▴' : '▾' }}</span>
+            </th>
+            <th class="sortable" (click)="toggleLedgerSort('buyNav')">
+              Purchase NAV <span class="sort-arrow" *ngIf="ledgerSortKey === 'buyNav'">{{ ledgerSortDir === 'asc' ? '▴' : '▾' }}</span>
+            </th>
+            <th class="sortable" (click)="toggleLedgerSort('units')">
+              Units <span class="sort-arrow" *ngIf="ledgerSortKey === 'units'">{{ ledgerSortDir === 'asc' ? '▴' : '▾' }}</span>
+            </th>
+            <th>Current NAV</th>
+            <th class="sortable" (click)="toggleLedgerSort('currentValue')">
+              Current Value (₹) <span class="sort-arrow" *ngIf="ledgerSortKey === 'currentValue'">{{ ledgerSortDir === 'asc' ? '▴' : '▾' }}</span>
+            </th>
+            <th class="sortable" (click)="toggleLedgerSort('pnl')">
+              P&amp;L (₹) <span class="sort-arrow" *ngIf="ledgerSortKey === 'pnl'">{{ ledgerSortDir === 'asc' ? '▴' : '▾' }}</span>
+            </th>
+            <th class="sortable" (click)="toggleLedgerSort('pct')">
+              % <span class="sort-arrow" *ngIf="ledgerSortKey === 'pct'">{{ ledgerSortDir === 'asc' ? '▴' : '▾' }}</span>
+            </th>
           </tr>
         </thead>
         <tbody>
           <tr *ngFor="let r of filteredLedgerRows">
-            <td>{{ r.purchaseDate | date:'dd MMM yyyy' }}</td>
-            <td>{{ r.purchaseYear }}</td>
+            <td class="col-left">{{ r.purchaseDate | date:'dd MMM yyyy' }}</td>
+            <td class="col-left">{{ r.purchaseYear }}</td>
+            <td class="col-left" *ngIf="detailHasMultipleInvestors">{{ r.investorName }}</td>
+            <td class="col-left folio-cell">{{ r.folioNumber || '—' }}</td>
             <td>{{ r.investedAmount | number:'1.2-2' }}</td>
             <td>{{ r.purchaseNAV | number:'1.4-4' }}</td>
             <td>{{ r.units | number:'1.3-3' }}</td>
@@ -974,15 +1076,21 @@
         </tbody>
         <tfoot *ngIf="filteredLedgerRows.length">
           <tr>
-            <td>Total</td><td></td>
-            <td>{{ ledgerTotals.invested | number:'1.2-2' }}</td><td></td><td></td><td></td>
+            <td>Total ({{ filteredLedgerRows.length }})</td>
+            <td></td>
+            <td *ngIf="detailHasMultipleInvestors"></td>
+            <td></td>
+            <td>{{ ledgerTotals.invested | number:'1.2-2' }}</td>
+            <td></td>
+            <td>{{ ledgerTotals.units | number:'1.3-3' }}</td>
+            <td></td>
             <td>{{ ledgerTotals.currentValue | number:'1.2-2' }}</td>
             <td [class.gain-text]="ledgerTotals.pnl >= 0" [class.loss-text]="ledgerTotals.pnl < 0">{{ ledgerTotals.pnl >= 0 ? '+' : '' }}{{ ledgerTotals.pnl | number:'1.2-2' }}</td>
-            <td [class.gain-text]="ledgerTotals.pnl >= 0" [class.loss-text]="ledgerTotals.pnl < 0">{{ (ledgerTotals.pnl / ledgerTotals.invested * 100) | number:'1.2-2' }}%</td>
+            <td [class.gain-text]="ledgerTotals.pnl >= 0" [class.loss-text]="ledgerTotals.pnl < 0">{{ ledgerTotals.pct >= 0 ? '+' : '' }}{{ ledgerTotals.pct | number:'1.2-2' }}%</td>
           </tr>
         </tfoot>
       </table>
-      <div class="empty-row" *ngIf="!filteredLedgerRows.length">No transactions in this date range.</div>
+      <div class="empty-row" *ngIf="!filteredLedgerRows.length">No transactions match the active date or folio filter.</div>
     </div>
 
     <!-- Mobile Ledger Cards View -->
@@ -991,7 +1099,11 @@
         <div class="mobile-ledger-card" *ngFor="let r of filteredLedgerRows">
           <div class="mlcard-header">
             <span class="mlcard-date">{{ r.purchaseDate | date:'dd MMM yyyy' }}</span>
-            <span class="mlcard-year">Year: {{ r.purchaseYear }}</span>
+            <div class="mlcard-tags">
+              <span class="mlcard-year" *ngIf="detailHasMultipleInvestors">{{ r.investorName }}</span>
+              <span class="mlcard-folio-pill" *ngIf="r.folioNumber">Folio {{ r.folioNumber }}</span>
+              <span class="mlcard-year">{{ r.purchaseYear }}</span>
+            </div>
           </div>
           <div class="mlcard-body">
             <div class="mlcard-grid">
@@ -1030,7 +1142,7 @@
 
         <!-- Mobile Total Summary Card -->
         <div class="mobile-ledger-total-card">
-          <div class="total-label">Total Summary</div>
+          <div class="total-label">Total Summary ({{ filteredLedgerRows.length }} {{ filteredLedgerRows.length === 1 ? 'row' : 'rows' }})</div>
           <div class="total-grid">
             <div>
               <span>Total Invested</span>
@@ -1047,16 +1159,16 @@
               </b>
             </div>
             <div>
-              <span>Total Change</span>
+              <span>Units / Return</span>
               <b class="num" [class.gain-text]="ledgerTotals.pnl >= 0" [class.loss-text]="ledgerTotals.pnl < 0">
-                {{ (ledgerTotals.pnl / ledgerTotals.invested * 100) | number:'1.2-2' }}%
+                {{ ledgerTotals.units | number:'1.3-3' }} ({{ ledgerTotals.pct >= 0 ? '+' : '' }}{{ ledgerTotals.pct | number:'1.2-2' }}%)
               </b>
             </div>
           </div>
         </div>
       </ng-container>
       <ng-template #noMobileLedger>
-        <div class="empty-note">No transactions in this date range.</div>
+        <div class="empty-note">No transactions match the active date or folio filter.</div>
       </ng-template>
     </div>
   </div>
