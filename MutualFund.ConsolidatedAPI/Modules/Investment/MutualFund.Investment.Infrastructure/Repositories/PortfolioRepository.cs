@@ -2,6 +2,7 @@ using MutualFund.Investment.Domain.Entities;
 using MutualFund.Investment.Domain.Interfaces;
 using MutualFund.Investment.Infrastructure.Data;
 using Microsoft.EntityFrameworkCore;
+using MySqlConnector;
 
 namespace MutualFund.Investment.Infrastructure.Repositories
 {
@@ -43,24 +44,29 @@ namespace MutualFund.Investment.Infrastructure.Repositories
             var idsList = holdingIds.Distinct().ToList();
             if (idsList.Count == 0) return new Dictionary<int, PortfolioSnapshot>();
 
-            var maxDates = await _context.PortfolioSnapshots
+            var placeholders = string.Join(", ", idsList.Select((_, i) => $"@p{i}"));
+            var sql = $@"
+                SELECT ps.*
+                FROM portfoliosnapshots ps
+                INNER JOIN (
+                    SELECT HoldingId, MAX(SnapshotDate) AS LatestDate
+                    FROM portfoliosnapshots
+                    WHERE HoldingId IN ({placeholders})
+                    GROUP BY HoldingId
+                ) latest
+                    ON ps.HoldingId = latest.HoldingId
+                    AND ps.SnapshotDate = latest.LatestDate";
+
+            var parameters = idsList
+                .Select((id, i) => (object)new MySqlParameter($"@p{i}", id))
+                .ToArray();
+
+            var rows = await _context.PortfolioSnapshots
+                .FromSqlRaw(sql, parameters)
                 .AsNoTracking()
-                .Where(s => idsList.Contains(s.HoldingId))
-                .GroupBy(s => s.HoldingId)
-                .Select(g => new { HoldingId = g.Key, MaxDate = g.Max(x => x.SnapshotDate) })
                 .ToListAsync();
 
-            if (maxDates.Count == 0) return new Dictionary<int, PortfolioSnapshot>();
-
-            var maxDatesList = maxDates.Select(m => m.MaxDate).Distinct().ToList();
-            var candidateSnapshots = await _context.PortfolioSnapshots
-                .AsNoTracking()
-                .Where(s => idsList.Contains(s.HoldingId) && maxDatesList.Contains(s.SnapshotDate))
-                .ToListAsync();
-
-            var maxDict = maxDates.ToDictionary(x => x.HoldingId, x => x.MaxDate);
-            return candidateSnapshots
-                .Where(s => maxDict.TryGetValue(s.HoldingId, out var maxDate) && s.SnapshotDate == maxDate)
+            return rows
                 .GroupBy(s => s.HoldingId)
                 .ToDictionary(g => g.Key, g => g.First());
         }

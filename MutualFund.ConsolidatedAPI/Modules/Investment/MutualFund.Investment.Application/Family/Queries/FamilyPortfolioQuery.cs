@@ -1,5 +1,6 @@
 using MutualFund.Investment.Application.Family.Dtos;
 using MutualFund.Investment.Application.Portfolio.Dtos;
+using MutualFund.Investment.Application.Portfolio.Services;
 using MutualFund.Investment.Domain.Common;
 using MutualFund.Investment.Domain.Interfaces;
 using Dapper;
@@ -17,6 +18,7 @@ namespace MutualFund.Investment.Application.Family.Queries
         private readonly ILogger<FamilyPortfolioQuery> _logger;
         private readonly IMemoryCache? _cache;
         private readonly INavRateService? _navRateService;
+        private readonly PortfolioCacheState? _cacheState;
 
         // 5 years + 30-day buffer so the last fetch always has enough history
         private const int NavHistoryDays = 1856;
@@ -26,20 +28,47 @@ namespace MutualFund.Investment.Application.Family.Queries
             IConfiguration configuration,
             ILogger<FamilyPortfolioQuery> logger,
             IMemoryCache? cache = null,
-            INavRateService? navRateService = null)
+            INavRateService? navRateService = null,
+            PortfolioCacheState? cacheState = null)
         {
             _unitOfWork = unitOfWork;
             _connString = configuration.GetConnectionString("DefaultConnection")!;
             _logger = logger;
             _cache = cache;
             _navRateService = navRateService;
+            _cacheState = cacheState;
         }
 
         // ── Screen 1: Family Overview ──────────────────────────────
-        public async Task<Result<FamilyOverviewDto>> GetFamilyOverviewAsync()
+        public async Task<Result<FamilyOverviewDto>> GetFamilyOverviewAsync(bool includeHoldings = false)
         {
             try
             {
+                var pVer = _cacheState?.PortfolioVersion ?? 1;
+                var nVer = _cacheState?.NavVersion ?? 1;
+                var fullKey = $"FAMILY_OVERVIEW:full:v{pVer}:{nVer}";
+                var summaryKey = $"FAMILY_OVERVIEW:summary:v{pVer}:{nVer}";
+
+                if (_cache != null)
+                {
+                    if (includeHoldings)
+                    {
+                        if (_cache.TryGetValue(fullKey, out FamilyOverviewDto? fullCached) && fullCached != null)
+                            return Result<FamilyOverviewDto>.Success(fullCached);
+                    }
+                    else
+                    {
+                        if (_cache.TryGetValue(summaryKey, out FamilyOverviewDto? sumCached) && sumCached != null)
+                            return Result<FamilyOverviewDto>.Success(sumCached);
+                        if (_cache.TryGetValue(fullKey, out FamilyOverviewDto? fullCached) && fullCached != null)
+                        {
+                            var summaryCopy = ProjectSummaryOnly(fullCached);
+                            _cache.Set(summaryKey, summaryCopy, TimeSpan.FromMinutes(2));
+                            return Result<FamilyOverviewDto>.Success(summaryCopy);
+                        }
+                    }
+                }
+
                 var holdings = await _unitOfWork.Holdings.GetAllActiveGroupedAsync();
                 var holdingList = holdings.ToList();
 
@@ -47,10 +76,20 @@ namespace MutualFund.Investment.Application.Family.Queries
                     return Result<FamilyOverviewDto>.Success(
                         new FamilyOverviewDto { ReportDate = DateTime.Today });
 
-                var snapshotMap = await GetLatestSnapshotsAsync(
-                    holdingList.Select(h => h.Id).ToList());
-                var navHistoryMap = await GetNavHistoryAsync(
-                    holdingList.Select(h => h.SchemeCode).Distinct().ToList());
+                var holdingIds = holdingList.Select(h => h.Id).ToList();
+                var schemeCodes = holdingList.Select(h => h.SchemeCode).Distinct().ToList();
+
+                // Independent Dapper/cache reads execute concurrently on dedicated connections.
+                var snapshotTask = GetLatestSnapshotsAsync(holdingIds);
+                var navHistoryTask = GetNavHistoryAsync(schemeCodes);
+                var fundNameTask = includeHoldings && _navRateService != null
+                    ? _navRateService.GetLatestFundNamesAsync(schemeCodes)
+                    : Task.FromResult(new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase));
+
+                await Task.WhenAll(snapshotTask, navHistoryTask, fundNameTask);
+                var snapshotMap = snapshotTask.Result;
+                var navHistoryMap = navHistoryTask.Result;
+                var fundNameMap = fundNameTask.Result;
 
                 var memberGroups = holdingList
                     .GroupBy(h => new { h.InvestorUserId, h.InvestorName })
@@ -82,6 +121,15 @@ namespace MutualFund.Investment.Application.Family.Queries
                     var gainPct = invested > 0
                         ? Math.Round((gain / invested) * 100, 4) : 0;
 
+                    List<HoldingCardDto>? memberCards = null;
+                    if (includeHoldings)
+                    {
+                        memberCards = mh
+                            .Select(h => BuildHoldingCardDto(h, snapshotMap, navHistoryMap, fundNameMap))
+                            .OrderBy(c => c.SchemeName)
+                            .ToList();
+                    }
+
                     members.Add(new MemberSummaryDto
                     {
                         InvestorUserId = group.Key.InvestorUserId,
@@ -103,7 +151,8 @@ namespace MutualFund.Investment.Application.Family.Queries
                         OneYear = CalcMemberPeriodReturn("1Y", 365, 1m, mh, snapshotMap, navHistoryMap),
                         ThreeYear = CalcMemberPeriodReturn("3Y", 1095, 3m, mh, snapshotMap, navHistoryMap),
                         FiveYear = CalcMemberPeriodReturn("5Y", 1825, 5m, mh, snapshotMap, navHistoryMap),
-                        ProgressiveDailyReturns = CalcProgressiveDailyReturnsForHoldings(mh, navHistoryMap)
+                        ProgressiveDailyReturns = CalcProgressiveDailyReturnsForHoldings(mh, navHistoryMap),
+                        Holdings = memberCards
                     });
                 }
 
@@ -117,7 +166,7 @@ namespace MutualFund.Investment.Application.Family.Queries
                     "Yest", holdingList, navHistoryMap);
                 var (eq, dbt, hyb) = GetSchemeCategoryCounts(holdingList);
 
-                return Result<FamilyOverviewDto>.Success(new FamilyOverviewDto
+                var dto = new FamilyOverviewDto
                 {
                     TotalFamilyInvested = totalInvested,
                     TotalFamilyCurrentValue = totalValue,
@@ -133,8 +182,12 @@ namespace MutualFund.Investment.Application.Family.Queries
                     FamilyYesterdayReturn = familyYesterday,
                     ProgressiveDailyReturns = CalcProgressiveDailyReturnsForHoldings(holdingList, navHistoryMap),
                     ReportDate = DateTime.Today,
-                    Members = members.OrderBy(m => m.InvestorName)
-                });
+                    Members = members.OrderBy(m => m.InvestorName).ToList()
+                };
+
+                _cache?.Set(includeHoldings ? fullKey : summaryKey, dto, TimeSpan.FromMinutes(2));
+
+                return Result<FamilyOverviewDto>.Success(dto);
             }
             catch (Exception ex)
             {
@@ -157,55 +210,23 @@ namespace MutualFund.Investment.Application.Family.Queries
                     return Result<MemberHoldingsDto>.Failure(
                         "No active holdings found for this investor.");
 
+                var holdingIds = holdingList.Select(h => h.Id).ToList();
                 var schemeCodes = holdingList.Select(h => h.SchemeCode).Distinct().ToList();
-                var snapshotMap = await GetLatestSnapshotsAsync(
-                    holdingList.Select(h => h.Id).ToList());
-                var navHistoryMap = await GetNavHistoryAsync(schemeCodes);
-                var fundNameMap = _navRateService != null
-                    ? await _navRateService.GetLatestFundNamesAsync(schemeCodes)
-                    : new Dictionary<string, string>();
 
-                var cards = new List<HoldingCardDto>();
+                var snapshotTask = GetLatestSnapshotsAsync(holdingIds);
+                var navHistoryTask = GetNavHistoryAsync(schemeCodes);
+                var fundNameTask = _navRateService != null
+                    ? _navRateService.GetLatestFundNamesAsync(schemeCodes)
+                    : Task.FromResult(new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase));
 
-                foreach (var h in holdingList)
-                {
-                    var hasSnap = snapshotMap.TryGetValue(h.Id, out var snap);
-                    var currentNAV = hasSnap ? snap.currentNAV : 0;
-                    var currentValue = hasSnap ? snap.currentValue : h.InvestedAmount;
-                    var gain = currentValue - h.InvestedAmount;
-                    var gainPct = h.InvestedAmount > 0
-                        ? Math.Round((gain / h.InvestedAmount) * 100, 4) : 0;
+                await Task.WhenAll(snapshotTask, navHistoryTask, fundNameTask);
+                var snapshotMap = snapshotTask.Result;
+                var navHistoryMap = navHistoryTask.Result;
+                var fundNameMap = fundNameTask.Result;
 
-                    navHistoryMap.TryGetValue(h.SchemeCode, out var navHistory);
-
-                    cards.Add(new HoldingCardDto
-                    {
-                        HoldingId = h.Id,
-                        SchemeCode = h.SchemeCode,
-                        SchemeName = h.SchemeName,
-                        FundName = PortfolioMapper.ResolveFundName(h.FundName, fundNameMap, h.SchemeCode),
-                        FolioNumber = h.FolioNumber,
-                        OrderNumber = h.Order?.OrderNumber ?? string.Empty,
-                        InvestedAmount = h.InvestedAmount,
-                        Units = h.Units,
-                        PurchaseNAV = h.PurchaseNAV,
-                        CurrentNAV = currentNAV,
-                        CurrentValue = Math.Round(currentValue, 2),
-                        Gain = Math.Round(gain, 2),
-                        GainPercent = gainPct,
-                        IsGain = gain >= 0,
-
-                        DayBefore = CalcQuickReturnPreviousTwoNavs("D-2", navHistory, h.Units),
-                        Yesterday = CalcQuickReturnLastTwoNavs("Yest", navHistory, h.Units),
-                        ThisWeek = CalcQuickReturn("1W", 7, 0m, navHistory, currentNAV, h.Units),
-                        OneMonth = CalcQuickReturn("1M", 30, 0m, navHistory, currentNAV, h.Units),
-                        SixMonth = CalcQuickReturn("6M", 180, 0m, navHistory, currentNAV, h.Units),
-                        OneYear = CalcQuickReturn("1Y", 365, 1m, navHistory, currentNAV, h.Units),
-                        ThreeYear = CalcQuickReturn("3Y", 1095, 3m, navHistory, currentNAV, h.Units),
-                        FiveYear = CalcQuickReturn("5Y", 1825, 5m, navHistory, currentNAV, h.Units),
-                        ProgressiveDailyReturns = CalcProgressiveDailyReturnsForScheme(navHistory, h.Units)
-                    });
-                }
+                var cards = holdingList
+                    .Select(h => BuildHoldingCardDto(h, snapshotMap, navHistoryMap, fundNameMap))
+                    .ToList();
 
                 var totalInvested = cards.Sum(c => c.InvestedAmount);
                 var totalValue = PortfolioMapper.CalculateAggregateCurrentValue(
@@ -238,7 +259,7 @@ namespace MutualFund.Investment.Application.Family.Queries
                     TotalGain = Math.Round(totalGain, 2),
                     TotalGainPercent = totalGainPct,
                     IsGain = totalGain >= 0,
-                    Holdings = cards.OrderBy(c => c.SchemeName)
+                    Holdings = cards.OrderBy(c => c.SchemeName).ToList()
                 });
             }
             catch (Exception ex)
@@ -246,6 +267,50 @@ namespace MutualFund.Investment.Application.Family.Queries
                 _logger.LogError(ex, "Error getting holdings for {UserId}", investorUserId);
                 return Result<MemberHoldingsDto>.Failure($"Failed: {ex.Message}");
             }
+        }
+
+        private HoldingCardDto BuildHoldingCardDto(
+            Domain.Entities.Holding h,
+            Dictionary<int, (decimal currentNAV, decimal currentValue)> snapshotMap,
+            Dictionary<string, List<NavRecord>> navHistoryMap,
+            Dictionary<string, string> fundNameMap)
+        {
+            var hasSnap = snapshotMap.TryGetValue(h.Id, out var snap);
+            var currentNAV = hasSnap ? snap.currentNAV : 0;
+            var currentValue = hasSnap ? snap.currentValue : h.InvestedAmount;
+            var gain = currentValue - h.InvestedAmount;
+            var gainPct = h.InvestedAmount > 0
+                ? Math.Round((gain / h.InvestedAmount) * 100, 4) : 0;
+
+            navHistoryMap.TryGetValue(h.SchemeCode, out var navHistory);
+
+            return new HoldingCardDto
+            {
+                HoldingId = h.Id,
+                SchemeCode = h.SchemeCode,
+                SchemeName = h.SchemeName,
+                FundName = PortfolioMapper.ResolveFundName(h.FundName, fundNameMap, h.SchemeCode),
+                FolioNumber = h.FolioNumber,
+                OrderNumber = h.Order?.OrderNumber ?? string.Empty,
+                InvestedAmount = h.InvestedAmount,
+                Units = h.Units,
+                PurchaseNAV = h.PurchaseNAV,
+                CurrentNAV = currentNAV,
+                CurrentValue = Math.Round(currentValue, 2),
+                Gain = Math.Round(gain, 2),
+                GainPercent = gainPct,
+                IsGain = gain >= 0,
+
+                DayBefore = CalcQuickReturnPreviousTwoNavs("D-2", navHistory, h.Units),
+                Yesterday = CalcQuickReturnLastTwoNavs("Yest", navHistory, h.Units),
+                ThisWeek = CalcQuickReturn("1W", 7, 0m, navHistory, currentNAV, h.Units),
+                OneMonth = CalcQuickReturn("1M", 30, 0m, navHistory, currentNAV, h.Units),
+                SixMonth = CalcQuickReturn("6M", 180, 0m, navHistory, currentNAV, h.Units),
+                OneYear = CalcQuickReturn("1Y", 365, 1m, navHistory, currentNAV, h.Units),
+                ThreeYear = CalcQuickReturn("3Y", 1095, 3m, navHistory, currentNAV, h.Units),
+                FiveYear = CalcQuickReturn("5Y", 1825, 5m, navHistory, currentNAV, h.Units),
+                ProgressiveDailyReturns = CalcProgressiveDailyReturnsForScheme(navHistory, h.Units)
+            };
         }
 
         // ── Screen 3: Scheme Detail ────────────────────────────────
@@ -695,25 +760,12 @@ namespace MutualFund.Investment.Application.Family.Queries
                     || navList == null || !navList.Any())
                     continue;
 
-                var targetDate = DateTime.Today.AddDays(-daysBack);
+                var targetDate = DateTime.Today.AddDays(-daysBack).Date;
 
-                // Primary: find NAV at or before the target date
-                var record = navList
-                    .Where(n => n.NavDate.Date <= targetDate.Date)
-                    .OrderByDescending(n => n.NavDate)
-                    .FirstOrDefault();
-
-                // ── FALLBACK ────────────────────────────────────────
-                // No data that far back — use the earliest available NAV
-                if (record == null || record.NAV <= 0)
-                {
-                    record = navList
-                        .OrderBy(n => n.NavDate)
-                        .FirstOrDefault(n => n.NAV > 0);
-
-                    if (record == null) continue;
-                    isPartial = true;
-                }
+                // NavHistory is ordered descending by NavDate: binary search in O(log N) with zero allocations.
+                var record = FindPeriodNavRecord(navList, targetDate, out var isAnyPartial);
+                if (record == null) continue;
+                if (isAnyPartial) isPartial = true;
                 // ───────────────────────────────────────────────────
 
                 if (record.NavDate > earliestDateUsed)
@@ -776,28 +828,10 @@ namespace MutualFund.Investment.Application.Family.Queries
             if (navList == null || !navList.Any() || currentNAV <= 0)
                 return new QuickReturnDto { Label = label, HasData = false };
 
-            var targetDate = DateTime.Today.AddDays(-daysBack);
-
-            var record = navList
-                .Where(n => n.NavDate.Date <= targetDate.Date)
-                .OrderByDescending(n => n.NavDate)
-                .FirstOrDefault();
-
-            bool isPartial = false;
-
-            // ── FALLBACK ────────────────────────────────────────────
-            if (record == null || record.NAV <= 0)
-            {
-                record = navList
-                    .OrderBy(n => n.NavDate)
-                    .FirstOrDefault(n => n.NAV > 0);
-
-                if (record == null)
-                    return new QuickReturnDto { Label = label, HasData = false };
-
-                isPartial = true;
-            }
-            // ───────────────────────────────────────────────────────
+            var targetDate = DateTime.Today.AddDays(-daysBack).Date;
+            var record = FindPeriodNavRecord(navList, targetDate, out var isPartial);
+            if (record == null)
+                return new QuickReturnDto { Label = label, HasData = false };
 
             var periodAgoValue = units * record.NAV;
             var currentValue = units * currentNAV;
@@ -943,7 +977,7 @@ namespace MutualFund.Investment.Application.Family.Queries
             var result = new Dictionary<string, List<NavRecord>>();
             if (!schemeCodes.Any()) return result;
 
-            var cacheKey = "FAMILY_NAV_HIST:" + string.Join(",", schemeCodes.OrderBy(s => s));
+            var cacheKey = $"FAMILY_NAV_HIST:v{_cacheState?.NavVersion ?? 1}:" + string.Join(",", schemeCodes.OrderBy(s => s));
             if (_cache != null && _cache.TryGetValue(cacheKey, out Dictionary<string, List<NavRecord>>? cached) && cached != null)
             {
                 return cached;
@@ -1024,6 +1058,86 @@ namespace MutualFund.Investment.Application.Family.Queries
         {
             int diff = (7 + (date.DayOfWeek - DayOfWeek.Monday)) % 7;
             return date.Date.AddDays(-diff);
+        }
+
+        private static FamilyOverviewDto ProjectSummaryOnly(FamilyOverviewDto full) => new()
+        {
+            TotalFamilyInvested = full.TotalFamilyInvested,
+            TotalFamilyCurrentValue = full.TotalFamilyCurrentValue,
+            TotalFamilyGain = full.TotalFamilyGain,
+            TotalFamilyGainPercent = full.TotalFamilyGainPercent,
+            IsFamilyGain = full.IsFamilyGain,
+            TotalMembers = full.TotalMembers,
+            TotalSchemes = full.TotalSchemes,
+            EquitySchemeCount = full.EquitySchemeCount,
+            DebtSchemeCount = full.DebtSchemeCount,
+            HybridSchemeCount = full.HybridSchemeCount,
+            FamilyYesterdayReturn = full.FamilyYesterdayReturn,
+            ProgressiveDailyReturns = full.ProgressiveDailyReturns,
+            ReportDate = full.ReportDate,
+            Members = full.Members.Select(m => new MemberSummaryDto
+            {
+                InvestorUserId = m.InvestorUserId,
+                InvestorName = m.InvestorName,
+                Initials = m.Initials,
+                TotalInvested = m.TotalInvested,
+                TotalCurrentValue = m.TotalCurrentValue,
+                TotalGain = m.TotalGain,
+                TotalGainPercent = m.TotalGainPercent,
+                IsGain = m.IsGain,
+                SchemeCount = m.SchemeCount,
+                HoldingCount = m.HoldingCount,
+                CategorySummary = m.CategorySummary,
+                DayBefore = m.DayBefore,
+                Yesterday = m.Yesterday,
+                ThisWeek = m.ThisWeek,
+                OneMonth = m.OneMonth,
+                OneYear = m.OneYear,
+                ThreeYear = m.ThreeYear,
+                FiveYear = m.FiveYear,
+                ProgressiveDailyReturns = m.ProgressiveDailyReturns,
+                Holdings = null
+            }).ToList()
+        };
+
+        /// <summary>
+        /// Binary-searches descending-sorted NAV records for the latest entry on or before targetDate,
+        /// falling back to the earliest positive NAV record without sorting or allocating.
+        /// </summary>
+        private static NavRecord? FindPeriodNavRecord(
+            List<NavRecord> navListDesc,
+            DateTime targetDate,
+            out bool isPartial)
+        {
+            isPartial = false;
+            int lo = 0, hi = navListDesc.Count - 1, firstAtOrBefore = -1;
+            while (lo <= hi)
+            {
+                int mid = lo + ((hi - lo) >> 1);
+                if (navListDesc[mid].NavDate.Date <= targetDate)
+                {
+                    firstAtOrBefore = mid;
+                    hi = mid - 1;
+                }
+                else
+                {
+                    lo = mid + 1;
+                }
+            }
+
+            if (firstAtOrBefore >= 0 && navListDesc[firstAtOrBefore].NAV > 0)
+                return navListDesc[firstAtOrBefore];
+
+            for (int i = navListDesc.Count - 1; i >= 0; i--)
+            {
+                if (navListDesc[i].NAV > 0)
+                {
+                    isPartial = true;
+                    return navListDesc[i];
+                }
+            }
+
+            return null;
         }
 
         private class NavRecord

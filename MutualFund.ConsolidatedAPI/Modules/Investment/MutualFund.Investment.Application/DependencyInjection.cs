@@ -4,6 +4,7 @@ using MutualFund.Investment.Application.Orders.Commands;
 using MutualFund.Investment.Application.Orders.Queries;
 using MutualFund.Investment.Application.Portfolio.Commands;
 using MutualFund.Investment.Application.Portfolio.Queries;
+using MutualFund.Investment.Application.Portfolio.Services;
 using MutualFund.Investment.Application.Statements.Commands;
 using MutualFund.Investment.Application.Statements.Queries;
 using Microsoft.Extensions.DependencyInjection;
@@ -15,6 +16,9 @@ namespace MutualFund.Investment.Application
         public static IServiceCollection AddApplication(
             this IServiceCollection services)
         {
+            services.AddMemoryCache();
+            services.AddSingleton<PortfolioCacheState>();
+
             // ── Order Commands ─────────────────────────────────────
             services.AddScoped<CreateOrderCommand>();
             services.AddScoped<UpdateOrderStatusCommand>();

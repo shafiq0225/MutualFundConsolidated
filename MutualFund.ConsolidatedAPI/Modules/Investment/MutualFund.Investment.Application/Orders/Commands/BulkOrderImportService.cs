@@ -5,6 +5,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using MutualFund.Investment.Application.Orders.Dtos;
 using MutualFund.Investment.Application.Portfolio.Dtos;
+using MutualFund.Investment.Application.Portfolio.Services;
 using MutualFund.Investment.Domain.Common;
 using MutualFund.Investment.Domain.Interfaces;
 using MySqlConnector;
@@ -23,15 +24,18 @@ namespace MutualFund.Investment.Application.Orders.Commands
         private readonly string _connString;
         private readonly ILogger<BulkOrderImportService> _logger;
         private readonly INavRateService? _navRateService;
+        private readonly PortfolioCacheState? _cacheState;
 
         public BulkOrderImportService(
             IConfiguration configuration,
             ILogger<BulkOrderImportService> logger,
-            INavRateService? navRateService = null)
+            INavRateService? navRateService = null,
+            PortfolioCacheState? cacheState = null)
         {
             _connString = configuration.GetConnectionString("DefaultConnection")!;
             _logger = logger;
             _navRateService = navRateService;
+            _cacheState = cacheState;
         }
 
         public async Task<Result<BulkImportPreviewResponseDto>> PreviewCasPdfAsync(
@@ -206,6 +210,7 @@ namespace MutualFund.Investment.Application.Orders.Commands
                         : dto.SourceNote.Trim());
 
                 await tx.CommitAsync();
+                _cacheState?.InvalidatePortfolio();
 
                 return Result<BulkImportSyncCostResultDto>.Success(new BulkImportSyncCostResultDto
                 {
@@ -385,6 +390,7 @@ namespace MutualFund.Investment.Application.Orders.Commands
                 }
 
                 await tx.CommitAsync();
+                _cacheState?.InvalidatePortfolio();
 
                 _logger.LogInformation("Bulk import committed: {Orders} orders, {Holdings} holdings, {Snaps} snapshots",
                     createdOrderNumbers.Count, holdingsCreated, snapshotsCreated);

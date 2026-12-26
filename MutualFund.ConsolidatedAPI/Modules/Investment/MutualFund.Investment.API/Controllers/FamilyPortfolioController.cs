@@ -30,12 +30,13 @@ namespace MutualFund.Investment.API.Controllers
         /// Total family value + all members summary
         /// </summary>
         [HttpGet]
-        public async Task<IActionResult> GetFamilyOverview()
+        public async Task<IActionResult> GetFamilyOverview(
+            [FromQuery] bool includeHoldings = false)
         {
             if (_navSyncCoordinator != null)
                 await _navSyncCoordinator.WaitForSyncAsync(TimeSpan.FromSeconds(30), HttpContext.RequestAborted);
 
-            var result = await _query.GetFamilyOverviewAsync();
+            var result = await _query.GetFamilyOverviewAsync(includeHoldings);
 
             if (!result.IsSuccess)
                 return BadRequest(new { error = result.ErrorMessage });

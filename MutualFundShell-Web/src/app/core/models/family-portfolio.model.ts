@@ -27,6 +27,7 @@ export interface MemberSummaryDto {
   threeYear?: QuickReturnDto | null;
   fiveYear?: QuickReturnDto | null;
   progressiveDailyReturns?: QuickReturnDto[];
+  holdings?: HoldingCardDto[] | null;
 }
 
 export interface FamilyOverviewDto {
@@ -70,6 +71,7 @@ export interface HoldingCardDto {
   threeYear?: QuickReturnDto | null;
   fiveYear?: QuickReturnDto | null;
   progressiveDailyReturns?: QuickReturnDto[];
+  holdings?: HoldingCardDto[] | null;
 }
 
 export interface MemberHoldingsDto {

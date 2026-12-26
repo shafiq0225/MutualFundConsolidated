@@ -51,6 +51,12 @@ namespace MutualFund.Investment.Application.Family.Dtos
         public QuickReturnDto? ThreeYear { get; set; }   // 3Y
         public QuickReturnDto? FiveYear { get; set; }   // 5Y ← NEW
         public List<QuickReturnDto> ProgressiveDailyReturns { get; set; } = new();
+
+        /// <summary>
+        /// Optionally populated when overview is requested with includeHoldings=true
+        /// so the Portfolio page can load member summaries and holding cards in one call.
+        /// </summary>
+        public IEnumerable<HoldingCardDto>? Holdings { get; set; }
     }
 
     // ── Screen 2 ───────────────────────────────────────────────────

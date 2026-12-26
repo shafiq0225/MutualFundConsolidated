@@ -1,4 +1,5 @@
 ﻿using MutualFund.Investment.Application.Orders.Dtos;
+using MutualFund.Investment.Application.Portfolio.Services;
 using MutualFund.Investment.Domain.Common;
 using MutualFund.Investment.Domain.Entities;
 using MutualFund.Investment.Domain.Enums;
@@ -11,13 +12,16 @@ namespace MutualFund.Investment.Application.Orders.Commands
     {
         private readonly IUnitOfWork _unitOfWork;
         private readonly ILogger<UpdateOrderStatusCommand> _logger;
+        private readonly PortfolioCacheState? _cacheState;
 
         public UpdateOrderStatusCommand(
             IUnitOfWork unitOfWork,
-            ILogger<UpdateOrderStatusCommand> logger)
+            ILogger<UpdateOrderStatusCommand> logger,
+            PortfolioCacheState? cacheState = null)
         {
             _unitOfWork = unitOfWork;
             _logger = logger;
+            _cacheState = cacheState;
         }
 
         public async Task<Result<InvestmentOrderDto>> ExecuteAsync(
@@ -84,6 +88,7 @@ namespace MutualFund.Investment.Application.Orders.Commands
                             order.Notes = dto.Notes;
                         await _unitOfWork.Orders.UpdateAsync(order);
                         await _unitOfWork.CompleteAsync();
+                        _cacheState?.InvalidatePortfolio();
                         return Result<InvestmentOrderDto>
                             .Success(OrderMapper.ToDto(order));
 
@@ -101,6 +106,7 @@ namespace MutualFund.Investment.Application.Orders.Commands
 
                 await _unitOfWork.Orders.UpdateAsync(order);
                 await _unitOfWork.CompleteAsync();
+                _cacheState?.InvalidatePortfolio();
 
                 _logger.LogInformation(
                     "✅ Order {OrderNumber} updated to {Status}",

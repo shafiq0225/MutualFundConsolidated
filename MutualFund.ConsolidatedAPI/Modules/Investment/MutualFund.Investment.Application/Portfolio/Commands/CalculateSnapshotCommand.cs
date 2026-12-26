@@ -1,4 +1,5 @@
 using MutualFund.Investment.Application.Portfolio.Dtos;
+using MutualFund.Investment.Application.Portfolio.Services;
 using MutualFund.Investment.Domain.Common;
 using MutualFund.Investment.Domain.Entities;
 using MutualFund.Investment.Domain.Interfaces;
@@ -11,15 +12,18 @@ namespace MutualFund.Investment.Application.Portfolio.Commands
         private readonly IUnitOfWork _unitOfWork;
         private readonly INavRateService _navRateService;
         private readonly ILogger<CalculateSnapshotCommand> _logger;
+        private readonly PortfolioCacheState? _cacheState;
 
         public CalculateSnapshotCommand(
             IUnitOfWork unitOfWork,
             INavRateService navRateService,
-            ILogger<CalculateSnapshotCommand> logger)
+            ILogger<CalculateSnapshotCommand> logger,
+            PortfolioCacheState? cacheState = null)
         {
             _unitOfWork = unitOfWork;
             _navRateService = navRateService;
             _logger = logger;
+            _cacheState = cacheState;
         }
 
         /// <summary>
@@ -55,6 +59,7 @@ namespace MutualFund.Investment.Application.Portfolio.Commands
                 {
                     _logger.LogInformation(
                         "No active holdings found. Snapshot skipped.");
+                    _cacheState?.InvalidateAll();
 
                     return Result<SnapshotSummaryDto>.Success(
                         new SnapshotSummaryDto { SnapshotDate = date });
@@ -140,6 +145,8 @@ namespace MutualFund.Investment.Application.Portfolio.Commands
                         .AddSnapshotRangeAsync(snapshots);
                     await _unitOfWork.CompleteAsync();
                 }
+
+                _cacheState?.InvalidateAll();
 
                 var summary = new SnapshotSummaryDto
                 {
