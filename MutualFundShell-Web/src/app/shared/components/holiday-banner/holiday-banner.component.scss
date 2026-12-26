@@ -6,13 +6,13 @@
   @include flex-start;
   gap: 0.75rem;
   background: $warning-light;
-  border: 1px solid rgba($warning, 0.3);
+  border: 1px solid rgba($warning, 0.35);
   border-left: 4px solid $warning;
   border-radius: $card-radius;
-  padding: 0.75rem 1rem;
-  margin-bottom: 1.25rem;
+  padding: 10px 14px;
+  margin-bottom: 16px;
   box-shadow: $shadow-sm;
-  animation: slideDown 0.3s ease;
+  animation: slideDown 0.25s ease;
 
   @include mobile {
     padding: 0.65rem 0.85rem;

@@ -1,6 +1,15 @@
-<!-- src/app/shared/components/holiday-banner/holiday-banner.component.html -->
-<div class="hb-banner" *ngIf="!dismissed">
-  <span class="hb-icon">📅</span>
-  <span class="hb-text">{{ status.message }}</span>
-  <button class="hb-close" (click)="dismiss()" aria-label="Dismiss">✕</button>
-</div>
+@if (activeStatus()?.isHoliday && !dismissed()) {
+  <div class="hb-banner" role="status" aria-live="polite">
+    <span class="hb-icon" aria-hidden="true">&#128197;</span>
+    <span class="hb-text">{{ activeStatus()!.message }}</span>
+    <button
+      type="button"
+      class="hb-close"
+      (click)="dismiss()"
+      aria-label="Dismiss market holiday notice"
+      title="Dismiss"
+    >
+      &times;
+    </button>
+  </div>
+}
