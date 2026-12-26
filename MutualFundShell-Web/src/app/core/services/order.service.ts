@@ -1,7 +1,9 @@
 import { Injectable } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
-import { Observable } from 'rxjs';
+import { Observable, tap } from 'rxjs';
 import { environment } from '../../../environments/environment';
+import { HoldingsService } from './holdings.service';
+import { FamilyPortfolioService } from './family-portfolio.service';
 import {
   InvestmentOrderDto,
   CreateOrderDto,
@@ -26,7 +28,16 @@ import {
 export class OrderService {
   private readonly api = `${environment.apiUrl}/api/orders`;
 
-  constructor(private http: HttpClient) {}
+  constructor(
+    private http: HttpClient,
+    private holdingsService: HoldingsService,
+    private familyService: FamilyPortfolioService
+  ) {}
+
+  private invalidatePortfolioCache(): void {
+    this.holdingsService.clearCache();
+    this.familyService.clearCache();
+  }
 
   getAll(): Observable<InvestmentOrderDto[]> {
     return this.http.get<InvestmentOrderDto[]>(this.api);
@@ -41,11 +52,15 @@ export class OrderService {
   }
 
   create(dto: CreateOrderDto): Observable<InvestmentOrderDto> {
-    return this.http.post<InvestmentOrderDto>(this.api, dto);
+    return this.http.post<InvestmentOrderDto>(this.api, dto).pipe(
+      tap(() => this.invalidatePortfolioCache())
+    );
   }
 
   updateStatus(id: number, dto: UpdateOrderStatusDto): Observable<InvestmentOrderDto> {
-    return this.http.put<InvestmentOrderDto>(`${this.api}/${id}/status`, dto);
+    return this.http.put<InvestmentOrderDto>(`${this.api}/${id}/status`, dto).pipe(
+      tap(() => this.invalidatePortfolioCache())
+    );
   }
 
   getCorrectionImpact(orderIds: number[]): Observable<OrderCorrectionImpactDto> {
@@ -53,11 +68,15 @@ export class OrderService {
   }
 
   adminEditOrder(id: number, dto: AdminEditOrderDto): Observable<AdminEditOrderResultDto> {
-    return this.http.put<AdminEditOrderResultDto>(`${this.api}/${id}/admin-edit`, dto);
+    return this.http.put<AdminEditOrderResultDto>(`${this.api}/${id}/admin-edit`, dto).pipe(
+      tap(() => this.invalidatePortfolioCache())
+    );
   }
 
   adminReverseOrders(dto: AdminReverseOrdersDto): Observable<AdminReverseOrdersResultDto> {
-    return this.http.post<AdminReverseOrdersResultDto>(`${this.api}/admin-reverse`, dto);
+    return this.http.post<AdminReverseOrdersResultDto>(`${this.api}/admin-reverse`, dto).pipe(
+      tap(() => this.invalidatePortfolioCache())
+    );
   }
 
   getCorrectionLogs(limit = 100): Observable<OrderCorrectionLogDto[]> {
@@ -82,10 +101,14 @@ export class OrderService {
   }
 
   confirmBulkImport(rows: BulkImportConfirmRowDto[], sourceNote?: string): Observable<BulkImportConfirmResultDto> {
-    return this.http.post<BulkImportConfirmResultDto>(`${this.api}/bulk-import/confirm`, { rows, sourceNote });
+    return this.http.post<BulkImportConfirmResultDto>(`${this.api}/bulk-import/confirm`, { rows, sourceNote }).pipe(
+      tap(() => this.invalidatePortfolioCache())
+    );
   }
 
   syncBulkImportCost(items: BulkImportSyncCostItemDto[], sourceNote?: string): Observable<BulkImportSyncCostResultDto> {
-    return this.http.post<BulkImportSyncCostResultDto>(`${this.api}/bulk-import/sync-cost`, { items, sourceNote });
+    return this.http.post<BulkImportSyncCostResultDto>(`${this.api}/bulk-import/sync-cost`, { items, sourceNote }).pipe(
+      tap(() => this.invalidatePortfolioCache())
+    );
   }
 }

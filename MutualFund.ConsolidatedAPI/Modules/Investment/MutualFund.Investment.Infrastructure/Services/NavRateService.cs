@@ -1,6 +1,7 @@
 using MutualFund.Investment.Domain.Interfaces;
 using Dapper;
 using MySqlConnector;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 
@@ -10,14 +11,17 @@ namespace MutualFund.Investment.Infrastructure.Services
     {
         private readonly string _connectionString;
         private readonly ILogger<NavRateService> _logger;
+        private readonly IMemoryCache? _cache;
 
         public NavRateService(
             IConfiguration configuration,
-            ILogger<NavRateService> logger)
+            ILogger<NavRateService> logger,
+            IMemoryCache? cache = null)
         {
             _connectionString = configuration
                 .GetConnectionString("DefaultConnection")!;
             _logger = logger;
+            _cache = cache;
         }
 
         /// <summary>
@@ -98,17 +102,37 @@ namespace MutualFund.Investment.Infrastructure.Services
             if (distinctCodes == null || distinctCodes.Count == 0)
                 return result;
 
+            var missingCodes = new List<string>(distinctCodes.Count);
+            foreach (var code in distinctCodes)
+            {
+                var cacheKey = $"nav:fundname:{code.ToUpperInvariant()}";
+                if (_cache != null && _cache.TryGetValue(cacheKey, out string? cachedName))
+                {
+                    if (!string.IsNullOrEmpty(cachedName))
+                        result[code] = cachedName;
+                }
+                else
+                {
+                    missingCodes.Add(code);
+                }
+            }
+
+            if (missingCodes.Count == 0)
+                return result;
+
             try
             {
                 using var connection = new MySqlConnection(_connectionString);
 
-                var sql = @"
+                // Query recent 60 days first to avoid scanning multi-year detailedschemes history.
+                var recentSql = @"
                     SELECT ds.SchemeCode, ds.FundName
                     FROM detailedschemes ds
                     INNER JOIN (
                         SELECT SchemeCode, MAX(NavDate) AS LatestDate
                         FROM detailedschemes
                         WHERE SchemeCode IN @SchemeCodes
+                          AND NavDate >= @CutoffDate
                           AND FundName IS NOT NULL
                           AND FundName <> ''
                         GROUP BY SchemeCode
@@ -118,13 +142,61 @@ namespace MutualFund.Investment.Infrastructure.Services
                     WHERE ds.FundName IS NOT NULL
                       AND ds.FundName <> ''";
 
-                var rows = await connection.QueryAsync<FundNameRow>(
-                    sql, new { SchemeCodes = distinctCodes });
+                var recentRows = await connection.QueryAsync<FundNameRow>(
+                    recentSql,
+                    new { SchemeCodes = missingCodes, CutoffDate = DateTime.Today.AddDays(-60) });
 
-                foreach (var row in rows)
+                foreach (var row in recentRows)
                 {
                     if (!string.IsNullOrWhiteSpace(row.FundName))
-                        result[row.SchemeCode] = row.FundName.Trim();
+                    {
+                        var trimmed = row.FundName.Trim();
+                        result[row.SchemeCode] = trimmed;
+                        _cache?.Set($"nav:fundname:{row.SchemeCode.Trim().ToUpperInvariant()}", trimmed, TimeSpan.FromMinutes(30));
+                    }
+                }
+
+                var stillMissing = missingCodes
+                    .Where(c => !result.ContainsKey(c))
+                    .ToList();
+
+                if (stillMissing.Count > 0)
+                {
+                    var fallbackSql = @"
+                        SELECT ds.SchemeCode, ds.FundName
+                        FROM detailedschemes ds
+                        INNER JOIN (
+                            SELECT SchemeCode, MAX(NavDate) AS LatestDate
+                            FROM detailedschemes
+                            WHERE SchemeCode IN @SchemeCodes
+                              AND FundName IS NOT NULL
+                              AND FundName <> ''
+                            GROUP BY SchemeCode
+                        ) latest
+                            ON  ds.SchemeCode = latest.SchemeCode
+                            AND ds.NavDate    = latest.LatestDate
+                        WHERE ds.FundName IS NOT NULL
+                          AND ds.FundName <> ''";
+
+                    var fallbackRows = await connection.QueryAsync<FundNameRow>(
+                        fallbackSql, new { SchemeCodes = stillMissing });
+
+                    foreach (var row in fallbackRows)
+                    {
+                        if (!string.IsNullOrWhiteSpace(row.FundName))
+                        {
+                            var trimmed = row.FundName.Trim();
+                            result[row.SchemeCode] = trimmed;
+                            _cache?.Set($"nav:fundname:{row.SchemeCode.Trim().ToUpperInvariant()}", trimmed, TimeSpan.FromMinutes(30));
+                        }
+                    }
+                }
+
+                // Short-cache genuine misses so missing fund metadata doesn't re-scan history each request.
+                foreach (var code in missingCodes)
+                {
+                    if (!result.ContainsKey(code))
+                        _cache?.Set($"nav:fundname:{code.ToUpperInvariant()}", string.Empty, TimeSpan.FromMinutes(2));
                 }
             }
             catch (Exception ex)

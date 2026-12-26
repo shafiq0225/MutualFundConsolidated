@@ -3,6 +3,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using MutualFund.Investment.Application.Orders.Dtos;
 using MutualFund.Investment.Application.Portfolio.Dtos;
+using MutualFund.Investment.Application.Portfolio.Services;
 using MutualFund.Investment.Domain.Common;
 using MutualFund.Investment.Domain.Interfaces;
 using MySqlConnector;
@@ -18,15 +19,18 @@ namespace MutualFund.Investment.Application.Orders.Commands
         private readonly string _connString;
         private readonly ILogger<OrderCorrectionService> _logger;
         private readonly INavRateService? _navRateService;
+        private readonly PortfolioCacheState? _cacheState;
 
         public OrderCorrectionService(
             IConfiguration configuration,
             ILogger<OrderCorrectionService> logger,
-            INavRateService? navRateService = null)
+            INavRateService? navRateService = null,
+            PortfolioCacheState? cacheState = null)
         {
             _connString = configuration.GetConnectionString("DefaultConnection")!;
             _logger = logger;
             _navRateService = navRateService;
+            _cacheState = cacheState;
         }
 
         public async Task<Result<OrderCorrectionImpactDto>> GetImpactAsync(List<int> orderIds)
@@ -303,6 +307,7 @@ namespace MutualFund.Investment.Application.Orders.Commands
                     adminUserId, adminName, changeSummary, reason);
 
                 await tx.CommitAsync();
+                _cacheState?.InvalidatePortfolio();
 
                 _logger.LogInformation("Admin {Admin} edited order {OrderNumber}: {Summary}",
                     adminName, existing.OrderNumber, changeSummary);
@@ -389,6 +394,7 @@ namespace MutualFund.Investment.Application.Orders.Commands
                     orderNos, "REVERSED", adminUserId, adminName, summary, dto.Reason.Trim());
 
                 await tx.CommitAsync();
+                _cacheState?.InvalidatePortfolio();
 
                 _logger.LogInformation("Admin {Admin} reversed orders [{Orders}]: {Summary}",
                     adminName, orderNos, summary);

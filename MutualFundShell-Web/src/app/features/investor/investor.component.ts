@@ -282,15 +282,15 @@ export class InvestorComponent implements OnInit {
   }
 
   // ── Data loading ──────────────────────────────────────────────
-  loadAll(): void {
+  loadAll(forceRefresh = false): void {
     this.loading = true;
     this.xirrCache.clear();
     this.loadXirrForSelection(true);
     const isRegularUser = this.auth.currentUser()?.role === 'User';
 
     forkJoin({
-      overview: this.familyService.getOverview(),
-      holdings: this.holdingsService.getAll(),
+      overview: this.familyService.getOverview(true, forceRefresh),
+      holdings: this.holdingsService.getAll(forceRefresh),
       groups: isRegularUser
         ? of([])
         : this.authFamilyService.getAllGroups().pipe(catchError(() => of([])))
@@ -305,7 +305,24 @@ export class InvestorComponent implements OnInit {
           (group?.allMembers ?? []).forEach(m => map.set(m.userId, m));
           this.relationshipMap = map;
         }
-        this.loadMemberCards(overview);
+
+        const members = overview?.members ?? [];
+        if (members.length === 0 || members.every(m => Array.isArray(m.holdings))) {
+          this.allCards = members.flatMap(m =>
+            (m.holdings ?? []).map(
+              h =>
+                ({
+                  ...h,
+                  investorUserId: m.investorUserId,
+                  investorName: m.investorName
+                }) as OwnedHoldingCard
+            )
+          );
+          this.rebuildView();
+          this.loading = false;
+        } else {
+          this.loadMemberCards(overview);
+        }
       },
       error: () => {
         this.loading = false;
@@ -1766,7 +1783,7 @@ export class InvestorComponent implements OnInit {
       next: () => {
         this.isTriggeringSnapshot = false;
         this.toastr.success('Snapshot triggered successfully.');
-        this.loadAll();
+        this.loadAll(true);
         if (this.showAnalyseView) {
           this.loadAnalyseData();
         }
