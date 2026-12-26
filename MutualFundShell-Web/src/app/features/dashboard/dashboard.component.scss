@@ -115,7 +115,7 @@
 // ===== WEEKLY PROGRESSIVE DAILY LEDGER SECTION =====
 .progressive-grid {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 12px;
   width: 100%;
 }
@@ -125,7 +125,7 @@
     overflow-x: auto;
     padding-bottom: 6px;
     .progressive-card {
-      min-width: 150px;
+      min-width: 185px;
       flex-shrink: 0;
     }
   }
@@ -139,11 +139,16 @@
   flex-direction: column;
   justify-content: space-between;
   gap: 8px;
+  &.holiday {
+    background: #FFFBEB;
+    border: 1px dashed #FCD34D;
+  }
 }
 .progressive-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 6px;
 }
 .progressive-label {
   font-size: 13px;
@@ -162,6 +167,7 @@
   border-radius: 12px;
   &.positive { background: #E6F4EA; color: #137333; }
   &.negative { background: #FCE8E6; color: #C5221F; }
+  &.holiday { background: #FEF3C7; color: #92400E; }
 }
 .progressive-pnl {
   font-size: 17px;
@@ -169,6 +175,23 @@
   font-family: 'IBM Plex Mono', monospace;
   &.positive { color: #137333; }
   &.negative { color: #C5221F; }
+}
+.progressive-holiday {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.progressive-holiday-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #92400E;
+}
+.progressive-holiday-reason {
+  font-size: 11px;
+  color: #B45309;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; }

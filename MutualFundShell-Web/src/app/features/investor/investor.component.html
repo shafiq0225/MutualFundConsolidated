@@ -762,18 +762,28 @@
     <div class="section" *ngIf="progressiveDailyReturns.length > 0">
       <div class="section-head">
         <h2 class="section-title">Weekly Progressive Daily Ledger</h2>
-        <span class="section-sub">Step-by-step trading day performance for current week ({{ progressiveDailyReturns.length }} active records)</span>
+        <span class="section-sub">Step-by-step trading day performance for current week ({{ progressiveSummaryText(progressiveDailyReturns) }})</span>
       </div>
       <div class="progressive-grid">
-        <div class="progressive-card" *ngFor="let rec of progressiveDailyReturns">
+        <div class="progressive-card" [class.holiday]="rec.isHoliday" *ngFor="let rec of progressiveDailyReturns">
           <div class="progressive-header">
-            <span class="progressive-label">{{ rec.label }} <span style="font-size:10.5px; color:var(--text-muted); font-weight:400">(vs {{ rec.actualFromDate }})</span></span>
-            <span class="progressive-badge" [class.gain]="rec.isPositive" [class.loss]="!rec.isPositive">
+            <span class="progressive-label">
+              {{ rec.label }}
+              <span style="font-size:10.5px; color:var(--text-muted); font-weight:400" *ngIf="!rec.isHoliday && rec.actualFromDate">(vs {{ rec.actualFromDate }})</span>
+            </span>
+            <span class="progressive-badge holiday" *ngIf="rec.isHoliday">Holiday</span>
+            <span class="progressive-badge" *ngIf="!rec.isHoliday" [class.gain]="rec.isPositive" [class.loss]="!rec.isPositive">
               {{ rec.returnPercent >= 0 ? '+' : '' }}{{ rec.returnPercent | number:'1.2-2' }}%
             </span>
           </div>
           <div class="progressive-body">
-            <div class="progressive-pnl" [class.gain]="rec.isPositive" [class.loss]="!rec.isPositive">
+            <div class="progressive-holiday" *ngIf="rec.isHoliday">
+              <span class="progressive-holiday-title">Market Holiday</span>
+              <span class="progressive-holiday-reason" *ngIf="rec.holidayReason && rec.holidayReason.toLowerCase() !== 'market holiday'">
+                {{ rec.holidayReason }}
+              </span>
+            </div>
+            <div class="progressive-pnl" *ngIf="!rec.isHoliday" [class.gain]="rec.isPositive" [class.loss]="!rec.isPositive">
               {{ rec.periodGainAmount >= 0 ? '+' : '' }}₹{{ rec.periodGainAmount | number:'1.0-0' }}
             </div>
           </div>
@@ -847,9 +857,15 @@
           <div class="scheme-progressive" *ngIf="s.progressiveDailyReturns && s.progressiveDailyReturns.length > 0">
             <div class="scheme-progressive-title">Weekly Progressive Daily Ledger</div>
             <div class="scheme-progressive-grid">
-              <div class="scheme-progressive-chip" *ngFor="let rec of s.progressiveDailyReturns">
-                <span class="chip-label">{{ rec.label }} <span style="font-size:9.5px; opacity:0.85">(vs {{ rec.actualFromDate }})</span></span>
-                <span class="chip-val" [class.gain]="rec.isPositive" [class.loss]="!rec.isPositive">
+              <div class="scheme-progressive-chip" [class.holiday]="rec.isHoliday" *ngFor="let rec of s.progressiveDailyReturns">
+                <span class="chip-label">
+                  {{ rec.label }}
+                  <span style="font-size:9.5px; opacity:0.85" *ngIf="!rec.isHoliday && rec.actualFromDate">(vs {{ rec.actualFromDate }})</span>
+                </span>
+                <span class="chip-val holiday" *ngIf="rec.isHoliday">
+                  {{ rec.holidayReason && rec.holidayReason.toLowerCase() !== 'market holiday' ? ('Market Holiday · ' + rec.holidayReason) : 'Market Holiday' }}
+                </span>
+                <span class="chip-val" *ngIf="!rec.isHoliday" [class.gain]="rec.isPositive" [class.loss]="!rec.isPositive">
                   {{ rec.periodGainAmount >= 0 ? '+' : '' }}₹{{ rec.periodGainAmount | number:'1.0-0' }} ({{ rec.returnPercent >= 0 ? '+' : '' }}{{ rec.returnPercent | number:'1.2-2' }}%)
                 </span>
               </div>
@@ -904,18 +920,28 @@
     <div class="section" *ngIf="selectedScheme?.progressiveDailyReturns?.length">
       <div class="section-head">
         <h2 class="section-title">Weekly Progressive Daily Ledger</h2>
-        <span class="section-sub">Step-by-step NAV performance for {{ selectedScheme.schemeName }}</span>
+        <span class="section-sub">Step-by-step NAV performance for {{ selectedScheme.schemeName }} ({{ progressiveSummaryText(selectedScheme.progressiveDailyReturns) }})</span>
       </div>
       <div class="progressive-grid">
-        <div class="progressive-card" *ngFor="let rec of selectedScheme.progressiveDailyReturns">
+        <div class="progressive-card" [class.holiday]="rec.isHoliday" *ngFor="let rec of selectedScheme.progressiveDailyReturns">
           <div class="progressive-header">
-            <span class="progressive-label">{{ rec.label }}</span>
-            <span class="progressive-badge" [class.gain]="rec.isPositive" [class.loss]="!rec.isPositive">
+            <span class="progressive-label">
+              {{ rec.label }}
+              <span style="font-size:10.5px; color:var(--text-muted); font-weight:400" *ngIf="!rec.isHoliday && rec.actualFromDate">(vs {{ rec.actualFromDate }})</span>
+            </span>
+            <span class="progressive-badge holiday" *ngIf="rec.isHoliday">Holiday</span>
+            <span class="progressive-badge" *ngIf="!rec.isHoliday" [class.gain]="rec.isPositive" [class.loss]="!rec.isPositive">
               {{ rec.returnPercent >= 0 ? '+' : '' }}{{ rec.returnPercent | number:'1.2-2' }}%
             </span>
           </div>
           <div class="progressive-body">
-            <div class="progressive-pnl" [class.gain]="rec.isPositive" [class.loss]="!rec.isPositive">
+            <div class="progressive-holiday" *ngIf="rec.isHoliday">
+              <span class="progressive-holiday-title">Market Holiday</span>
+              <span class="progressive-holiday-reason" *ngIf="rec.holidayReason && rec.holidayReason.toLowerCase() !== 'market holiday'">
+                {{ rec.holidayReason }}
+              </span>
+            </div>
+            <div class="progressive-pnl" *ngIf="!rec.isHoliday" [class.gain]="rec.isPositive" [class.loss]="!rec.isPositive">
               {{ rec.periodGainAmount >= 0 ? '+' : '' }}₹{{ rec.periodGainAmount | number:'1.0-0' }}
             </div>
           </div>

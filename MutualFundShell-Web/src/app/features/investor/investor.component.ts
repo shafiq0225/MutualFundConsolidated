@@ -488,13 +488,23 @@ export class InvestorComponent implements OnInit {
       if (list.length > 0 && list[0].progressiveDailyReturns) {
         const nProg = list[0].progressiveDailyReturns.length;
         for (let k = 0; k < nProg; k++) {
+          const baseRec = list[0].progressiveDailyReturns[k];
+          if (baseRec.isHoliday) {
+            progressiveRecords.push({
+              ...baseRec,
+              periodGainAmount: 0,
+              returnPercent: 0,
+              isPositive: false,
+              isHoliday: true
+            });
+            continue;
+          }
           let totalGain = 0;
           let weightedPct = 0;
           let weight = 0;
-          const baseRec = list[0].progressiveDailyReturns[k];
           list.forEach(c => {
             const rec = c.progressiveDailyReturns?.[k];
-            if (rec) {
+            if (rec && !rec.isHoliday) {
               totalGain += rec.periodGainAmount;
               weightedPct += rec.returnPercent * c.investedAmount;
               weight += c.investedAmount;
@@ -657,6 +667,18 @@ export class InvestorComponent implements OnInit {
       return (this.overview as any)?.progressiveDailyReturns ?? [];
     }
     return (this.currentMember as any)?.progressiveDailyReturns ?? [];
+  }
+
+  progressiveSummaryText(list?: QuickReturnDto[] | null): string {
+    const items = list ?? [];
+    const holidays = items.filter(r => r.isHoliday).length;
+    const trading = items.length - holidays;
+    if (holidays === 0) {
+      return `${items.length} active records`;
+    }
+    const tLabel = trading === 1 ? '1 trading day' : `${trading} trading days`;
+    const hLabel = holidays === 1 ? '1 market holiday' : `${holidays} market holidays`;
+    return `${tLabel} • ${hLabel}`;
   }
 
   // ── Investor details helpers ──────────────────────────────────

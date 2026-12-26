@@ -46,6 +46,18 @@ export class DashboardComponent implements OnInit, OnDestroy {
     return this.dashboardData?.familyOverview?.progressiveDailyReturns ?? [];
   }
 
+  get progressiveSummaryText(): string {
+    const list = this.progressiveDailyReturns;
+    const holidays = list.filter(r => r.isHoliday).length;
+    const trading = list.length - holidays;
+    if (holidays === 0) {
+      return `${list.length} active records`;
+    }
+    const tLabel = trading === 1 ? '1 trading day' : `${trading} trading days`;
+    const hLabel = holidays === 1 ? '1 market holiday' : `${holidays} market holidays`;
+    return `${tLabel} • ${hLabel}`;
+  }
+
   loadDashboardData(): void {
     this.loading = true;
     this.error = null;
