@@ -147,6 +147,9 @@ export class InvestorComponent implements OnInit {
   // Detail-view (per-scheme ledger)
   selectedScheme: SchemeCardVm | null = null;
   ledgerRows: HoldingDto[] = [];
+  detailFolioFilter = 'all';
+  ledgerSortKey: 'date' | 'year' | 'investor' | 'folio' | 'invested' | 'buyNav' | 'units' | 'currentValue' | 'pnl' | 'pct' = 'date';
+  ledgerSortDir: 'asc' | 'desc' = 'desc';
 
   // Snapshot job trigger
   isTriggeringSnapshot = false;
@@ -845,6 +848,9 @@ export class InvestorComponent implements OnInit {
     this.showAnalyseView = false;
     this.selectedScheme = scheme;
     this.showDetailView = true;
+    this.detailFolioFilter = 'all';
+    this.ledgerSortKey = 'date';
+    this.ledgerSortDir = 'desc';
 
     this.ledgerRows = this.allHoldings.filter(
       h =>
@@ -871,6 +877,7 @@ export class InvestorComponent implements OnInit {
     this.selectedScheme = null;
     this.showDetailView = false;
     this.schemeFilter = 'all';
+    this.detailFolioFilter = 'all';
     this.ledgerRows = [];
 
     // Defer scroll so Angular re-renders the dashboard view, then bring the
@@ -885,28 +892,161 @@ export class InvestorComponent implements OnInit {
     }, 50);
   }
 
-  get filteredLedgerRows(): HoldingDto[] {
+  private get dateFilteredLedgerRows(): HoldingDto[] {
     let rows = this.ledgerRows;
-    if (this.dateFrom)
-      rows = rows.filter(r => r.purchaseDate && r.purchaseDate >= this.dateFrom!);
-    if (this.dateTo)
-      rows = rows.filter(r => r.purchaseDate && r.purchaseDate <= this.dateTo!);
+    if (this.dateFrom) {
+      rows = rows.filter(r => r.purchaseDate && r.purchaseDate.slice(0, 10) >= this.dateFrom!);
+    }
+    if (this.dateTo) {
+      rows = rows.filter(r => r.purchaseDate && r.purchaseDate.slice(0, 10) <= this.dateTo!);
+    }
+    return rows;
+  }
 
-    return rows.sort((a, b) => {
-      const dateA = a.purchaseDate ? new Date(a.purchaseDate).getTime() : 0;
-      const dateB = b.purchaseDate ? new Date(b.purchaseDate).getTime() : 0;
-      return dateB - dateA;
+  get detailDateFilteredCount(): number {
+    return this.dateFilteredLedgerRows.length;
+  }
+
+  get detailFolios(): Array<{ folio: string; count: number }> {
+    const counts = new Map<string, number>();
+    for (const r of this.dateFilteredLedgerRows) {
+      const folio = this.normalizeFolio(r.folioNumber) || 'N/A';
+      counts.set(folio, (counts.get(folio) ?? 0) + 1);
+    }
+    return Array.from(counts.entries())
+      .map(([folio, count]) => ({ folio, count }))
+      .sort((a, b) => a.folio.localeCompare(b.folio));
+  }
+
+  get detailHasMultipleInvestors(): boolean {
+    if (this.selectedUserId !== 'family') return false;
+    const distinct = new Set(
+      this.ledgerRows.map(r => (r.investorUserId || r.investorName || '').trim().toUpperCase())
+    );
+    return distinct.size > 1;
+  }
+
+  get detailOwnerNamesLabel(): string {
+    const names = Array.from(new Set(this.ledgerRows.map(r => r.investorName).filter(Boolean)));
+    if (names.length === 0) return this.selectedScheme?.ownerName ?? '';
+    if (names.length === 1) {
+      const rel = this.relationOf(this.ledgerRows[0]?.investorUserId || '');
+      return rel ? `${names[0]} (${rel})` : names[0];
+    }
+    return names.join(', ');
+  }
+
+  get detailLatestNavInfo(): { nav: number; dateLabel: string | null } | null {
+    const source = this.filteredLedgerRows.length > 0 ? this.filteredLedgerRows : this.ledgerRows;
+    const withNav = source.find(r => (r.currentNAV || 0) > 0);
+    if (!withNav) return null;
+    return {
+      nav: withNav.currentNAV,
+      dateLabel: withNav.lastUpdatedDate ?? null
+    };
+  }
+
+  get detailHasActiveFilter(): boolean {
+    return !!this.dateFrom || !!this.dateTo || this.detailFolioFilter !== 'all';
+  }
+
+  get detailActiveFilterLabel(): string {
+    const parts: string[] = [];
+    if (this.dateFrom || this.dateTo) {
+      if (this.dateFrom && this.dateTo) parts.push(`Date: ${this.dateFrom} to ${this.dateTo}`);
+      else if (this.dateFrom) parts.push(`From: ${this.dateFrom}`);
+      else if (this.dateTo) parts.push(`To: ${this.dateTo}`);
+    }
+    if (this.detailFolioFilter !== 'all') {
+      parts.push(`Folio: ${this.detailFolioFilter}`);
+    }
+    return parts.join(' • ');
+  }
+
+  setDetailFolio(folio: string): void {
+    this.detailFolioFilter = folio;
+  }
+
+  clearDetailFilters(): void {
+    this.detailFolioFilter = 'all';
+    this.clearDateRange();
+  }
+
+  toggleLedgerSort(
+    key: 'date' | 'year' | 'investor' | 'folio' | 'invested' | 'buyNav' | 'units' | 'currentValue' | 'pnl' | 'pct'
+  ): void {
+    if (this.ledgerSortKey === key) {
+      this.ledgerSortDir = this.ledgerSortDir === 'desc' ? 'asc' : 'desc';
+    } else {
+      this.ledgerSortKey = key;
+      this.ledgerSortDir = (key === 'investor' || key === 'folio') ? 'asc' : 'desc';
+    }
+  }
+
+  get filteredLedgerRows(): HoldingDto[] {
+    let rows = this.dateFilteredLedgerRows;
+    if (this.detailFolioFilter !== 'all') {
+      rows = rows.filter(
+        r => (this.normalizeFolio(r.folioNumber) || 'N/A') === this.detailFolioFilter
+      );
+    }
+
+    const sign = this.ledgerSortDir === 'asc' ? 1 : -1;
+    const key = this.ledgerSortKey;
+    return [...rows].sort((a, b) => {
+      let cmp = 0;
+      switch (key) {
+        case 'date': {
+          const da = a.purchaseDate ? new Date(a.purchaseDate).getTime() : 0;
+          const db = b.purchaseDate ? new Date(b.purchaseDate).getTime() : 0;
+          cmp = da - db;
+          break;
+        }
+        case 'year':
+          cmp = (a.purchaseYear || 0) - (b.purchaseYear || 0);
+          break;
+        case 'investor':
+          cmp = (a.investorName || '').localeCompare(b.investorName || '');
+          break;
+        case 'folio':
+          cmp = (this.normalizeFolio(a.folioNumber) || '').localeCompare(this.normalizeFolio(b.folioNumber) || '');
+          break;
+        case 'invested':
+          cmp = (a.investedAmount || 0) - (b.investedAmount || 0);
+          break;
+        case 'buyNav':
+          cmp = (a.purchaseNAV || 0) - (b.purchaseNAV || 0);
+          break;
+        case 'units':
+          cmp = (a.units || 0) - (b.units || 0);
+          break;
+        case 'currentValue':
+          cmp = (a.currentValue || 0) - (b.currentValue || 0);
+          break;
+        case 'pnl':
+          cmp = (a.profitLoss || 0) - (b.profitLoss || 0);
+          break;
+        case 'pct':
+          cmp = (a.profitLossPercent || 0) - (b.profitLossPercent || 0);
+          break;
+      }
+      if (cmp !== 0) return cmp * sign;
+      const da = a.purchaseDate ? new Date(a.purchaseDate).getTime() : 0;
+      const db = b.purchaseDate ? new Date(b.purchaseDate).getTime() : 0;
+      return db - da;
     });
   }
 
   get ledgerTotals() {
     const rows = this.filteredLedgerRows;
     const val = this.aggregateValuation(rows);
+    const pct = val.invested > 0 ? (val.gain / val.invested) * 100 : 0;
     return {
       invested: val.invested,
       currentValue: val.currentValue,
       units: val.units,
-      pnl: val.gain
+      pnl: val.gain,
+      pct
     };
   }
 
