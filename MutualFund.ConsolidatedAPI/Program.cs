@@ -263,6 +263,7 @@ var app = builder.Build();
 // ── Auto-migrate databases on startup ─────────────────────────────
 if (readOnlyDbMode)
 {
+    app.Services.GetRequiredService<MutualFundNav.API.Services.NavSyncCoordinator>().MarkStartupSyncCompleted();
     Log.Warning("STRICT READ-ONLY DB MODE ENABLED: Startup migrations, seeding, background workers, and DB writes are disabled.");
 }
 else
