@@ -1,6 +1,8 @@
-import { Component, OnInit } from '@angular/core';
+import { Component, DestroyRef, OnInit } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
+import { ActivatedRoute, Router } from '@angular/router';
 import { ToastrService } from 'ngx-toastr';
 import { forkJoin, of } from 'rxjs';
 import { catchError, map } from 'rxjs/operators';
@@ -160,9 +162,14 @@ export class InvestorComponent implements OnInit {
   dateFrom: string | null = null;
   dateTo: string | null = null;
 
-  // View state
+  // View state (synced with ?view=analyse & ?scheme=<code> query params)
   showDetailView = false;
   showAnalyseView = false;
+  private routeView: string | null = null;
+  private routeSchemeCode: string | null = null;
+  private lastLoadedAnalyseScopeKey: string | null = null;
+  private pendingReturnScroll: 'grid' | 'top' | null = null;
+  private pendingAnalyseScroll: 'top' | 'topbar' | null = null;
 
   // Portfolio analysis (feature #1: MF Portfolio analysis)
   readonly analyseRanges: ReadonlyArray<'1M' | '3M' | '6M' | '1Y' | 'All'> = ['1M', '3M', '6M', '1Y', 'All'];
@@ -277,10 +284,23 @@ export class InvestorComponent implements OnInit {
     private authFamilyService: AuthFamilyService,
     private analyticsService: AnalyticsService,
     private toastr: ToastrService,
+    private router: Router,
+    private route: ActivatedRoute,
+    private destroyRef: DestroyRef,
     public auth: AuthService
   ) {}
 
   ngOnInit(): void {
+    this.route.queryParamMap
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe(params => {
+        const view = params.get('view');
+        const scheme = params.get('scheme');
+        this.routeView = view ? view.trim().toLowerCase() : null;
+        this.routeSchemeCode = scheme ? scheme.trim() : null;
+        this.syncViewFromQueryParams();
+      });
+
     this.loadAll();
   }
 
@@ -323,6 +343,7 @@ export class InvestorComponent implements OnInit {
           );
           this.rebuildView();
           this.loading = false;
+          this.syncViewFromQueryParams();
         } else {
           this.loadMemberCards(overview);
         }
@@ -345,6 +366,7 @@ export class InvestorComponent implements OnInit {
       this.allCards = [];
       this.rebuildView();
       this.loading = false;
+      this.syncViewFromQueryParams();
       return;
     }
 
@@ -369,23 +391,41 @@ export class InvestorComponent implements OnInit {
         this.allCards = lists.reduce((acc, list) => acc.concat(list), []);
         this.rebuildView();
         this.loading = false;
+        this.syncViewFromQueryParams();
       },
       error: () => {
         this.allCards = [];
         this.rebuildView();
         this.loading = false;
+        this.syncViewFromQueryParams();
       }
     });
   }
 
   // ── Member selector ───────────────────────────────────────────
   selectMember(userId: string): void {
-    this.selectedUserId = userId;
-    this.selectedScheme = null;
-    this.showDetailView = false;
+    this._selectedUserId = userId;
     this.schemeFilter = 'all';
+    this.lastLoadedAnalyseScopeKey = null;
     this.loadXirrForSelection();
     this.rebuildView();
+
+    if (this.routeView === 'analyse') {
+      if (this.routeSchemeCode) {
+        this.router.navigate(['/portfolio'], {
+          queryParams: { view: 'analyse' },
+          replaceUrl: true
+        });
+      } else {
+        this.syncViewFromQueryParams();
+      }
+      return;
+    }
+
+    if (this.routeSchemeCode || this.showDetailView) {
+      this.pendingReturnScroll = 'top';
+      this.router.navigate(['/portfolio'], { replaceUrl: true });
+    }
   }
 
   get currentMember(): MemberSummaryDto | null {
@@ -829,7 +869,18 @@ export class InvestorComponent implements OnInit {
       if (val !== 'all' && this.analyseChartMode === 'compare') {
         this.analyseChartMode = 'value';
       }
-      this.loadAnalyseData(false);
+      const schemeCode =
+        val === 'all'
+          ? null
+          : (this.schemeCards.find(c => c.schemeName === val)?.schemeCode
+            ?? this.schemeBreakdown?.schemes?.find(s => s.schemeName === val)?.schemeCode
+            ?? null);
+      this.lastLoadedAnalyseScopeKey = null;
+      this.router.navigate(['/portfolio'], {
+        queryParams: schemeCode ? { view: 'analyse', scheme: schemeCode } : { view: 'analyse' },
+        replaceUrl: true
+      });
+      return;
     }
     if (this.showDetailView) {
       if (val === 'all') {
@@ -843,14 +894,135 @@ export class InvestorComponent implements OnInit {
     }
   }
 
-  // ── Scheme card → detail ledger drill-down ────────────────────
-  openSchemeDetail(scheme: SchemeCardVm): void {
-    this.showAnalyseView = false;
+  // ── Query-param view synchronization ───────────────────────────
+  private syncViewFromQueryParams(): void {
+    if (this.loading || !this.overview) return;
+
+    // 1. Analyse mode (?view=analyse [&scheme=<code>])
+    if (this.routeView === 'analyse') {
+      const wasAnalyse = this.showAnalyseView;
+      this.showDetailView = false;
+      this.selectedScheme = null;
+      this.ledgerRows = [];
+      this.detailFolioFilter = 'all';
+
+      if (this.routeSchemeCode) {
+        const target = this.routeSchemeCode.toUpperCase();
+        const card = this.schemeCards.find(c => c.schemeCode.toUpperCase() === target);
+        const breakdownMatch = this.schemeBreakdown?.schemes?.find(
+          s => s.schemeCode.toUpperCase() === target
+        );
+        const resolvedName = card?.schemeName ?? breakdownMatch?.schemeName;
+        if (resolvedName) {
+          this.schemeFilter = resolvedName;
+          if (this.analyseChartMode === 'compare') {
+            this.analyseChartMode = 'value';
+          }
+        } else {
+          this.schemeFilter = 'all';
+        }
+      } else {
+        this.schemeFilter = 'all';
+      }
+
+      this.showAnalyseView = true;
+      const scopeKey = this.currentAnalyseScopeKey();
+      if (!wasAnalyse || this.lastLoadedAnalyseScopeKey !== scopeKey) {
+        this.lastLoadedAnalyseScopeKey = scopeKey;
+        this.loadAnalyseData(!wasAnalyse || this.schemeFilter === 'all' || !this.schemeBreakdown);
+      }
+
+      const scrollMode = this.pendingAnalyseScroll ?? (!wasAnalyse ? 'top' : null);
+      this.pendingAnalyseScroll = null;
+      if (scrollMode === 'topbar') {
+        this.scrollIntoViewSmooth('.analyse-topbar', 30);
+      } else if (scrollMode === 'top') {
+        this.scrollIntoViewSmooth('.wrap', 40);
+      }
+      return;
+    }
+
+    // 2. Scheme Detail ledger mode (?scheme=<code>)
+    if (this.routeSchemeCode) {
+      const target = this.routeSchemeCode.toUpperCase();
+      const match = this.schemeCards.find(c => c.schemeCode.toUpperCase() === target);
+      if (!match) {
+        this.pendingReturnScroll = 'top';
+        this.router.navigate(['/portfolio'], { replaceUrl: true });
+        return;
+      }
+
+      const sameSchemeAlreadyOpen =
+        this.showDetailView && this.selectedScheme?.schemeCode.toUpperCase() === target;
+      const comingFromAnalyse = this.showAnalyseView;
+
+      this.showAnalyseView = false;
+      this.lastLoadedAnalyseScopeKey = null;
+      if (comingFromAnalyse) {
+        this.schemeFilter = 'all';
+      }
+      this.applyDetailState(match, !sameSchemeAlreadyOpen);
+      return;
+    }
+
+    // 3. Portfolio overview & scheme grid (clean /portfolio)
+    const wasSubView = this.showDetailView || this.showAnalyseView;
+    const returnScroll = this.pendingReturnScroll;
+    this.pendingReturnScroll = null;
+
+    if (wasSubView) {
+      this.showDetailView = false;
+      this.showAnalyseView = false;
+      this.selectedScheme = null;
+      this.ledgerRows = [];
+      this.detailFolioFilter = 'all';
+      this.schemeFilter = 'all';
+      this.lastLoadedAnalyseScopeKey = null;
+
+      if (returnScroll === 'grid') {
+        setTimeout(() => {
+          const grid = document.querySelector('.scheme-grid');
+          if (grid) {
+            grid.scrollIntoView({ block: 'start', behavior: 'auto' });
+            const rect = grid.getBoundingClientRect();
+            window.scrollTo({ top: window.scrollY + rect.top, behavior: 'auto' });
+          }
+        }, 50);
+      } else {
+        setTimeout(() => {
+          window.scrollTo({ top: 0, behavior: 'auto' });
+        }, 30);
+      }
+    }
+  }
+
+  private currentAnalyseScopeKey(): string {
+    return [
+      this.selectedUserId || 'family',
+      this.schemeFilter || 'all',
+      this.dateFrom || '',
+      this.dateTo || ''
+    ].join('|');
+  }
+
+  private scrollIntoViewSmooth(selector: string, delayMs: number): void {
+    setTimeout(() => {
+      const el = document.querySelector(selector);
+      if (el) {
+        el.scrollIntoView({ block: 'start', behavior: 'smooth' });
+      }
+    }, delayMs);
+  }
+
+  private applyDetailState(scheme: SchemeCardVm, resetScrollAndFilters: boolean): void {
     this.selectedScheme = scheme;
     this.showDetailView = true;
-    this.detailFolioFilter = 'all';
-    this.ledgerSortKey = 'date';
-    this.ledgerSortDir = 'desc';
+
+    if (resetScrollAndFilters) {
+      this.detailFolioFilter = 'all';
+      this.ledgerSortKey = 'date';
+      this.ledgerSortDir = 'desc';
+    }
 
     this.ledgerRows = this.allHoldings.filter(
       h =>
@@ -858,38 +1030,31 @@ export class InvestorComponent implements OnInit {
         (this.selectedUserId === 'family' ||
           h.investorUserId === this.selectedUserId)
     );
-    
-    // Defer scroll slightly to guarantee Angular hides the list view, updates heights, and renders the detail view first.
-    setTimeout(() => {
-      const wrap = document.querySelector('.wrap');
-      if (wrap) {
-        wrap.scrollIntoView({ block: 'start', behavior: 'auto' });
-        // Also nudge the page itself in case the scroll container is an ancestor.
-        const rect = wrap.getBoundingClientRect();
-        window.scrollTo({ top: window.scrollY + rect.top, behavior: 'auto' });
-      } else {
-        window.scrollTo({ top: 0, behavior: 'auto' });
-      }
-    }, 50);
+
+    if (resetScrollAndFilters) {
+      setTimeout(() => {
+        const wrap = document.querySelector('.wrap');
+        if (wrap) {
+          wrap.scrollIntoView({ block: 'start', behavior: 'auto' });
+          const rect = wrap.getBoundingClientRect();
+          window.scrollTo({ top: window.scrollY + rect.top, behavior: 'auto' });
+        } else {
+          window.scrollTo({ top: 0, behavior: 'auto' });
+        }
+      }, 50);
+    }
+  }
+
+  // ── Scheme card → detail ledger drill-down ────────────────────
+  openSchemeDetail(scheme: SchemeCardVm): void {
+    this.router.navigate(['/portfolio'], {
+      queryParams: { scheme: scheme.schemeCode }
+    });
   }
 
   closeSchemeDetail(): void {
-    this.selectedScheme = null;
-    this.showDetailView = false;
-    this.schemeFilter = 'all';
-    this.detailFolioFilter = 'all';
-    this.ledgerRows = [];
-
-    // Defer scroll so Angular re-renders the dashboard view, then bring the
-    // scheme grid back into view.
-    setTimeout(() => {
-      const grid = document.querySelector('.scheme-grid');
-      if (grid) {
-        grid.scrollIntoView({ block: 'start', behavior: 'auto' });
-        const rect = grid.getBoundingClientRect();
-        window.scrollTo({ top: window.scrollY + rect.top, behavior: 'auto' });
-      }
-    }, 50);
+    this.pendingReturnScroll = 'grid';
+    this.router.navigate(['/portfolio']);
   }
 
   private get dateFilteredLedgerRows(): HoldingDto[] {
@@ -1135,26 +1300,21 @@ export class InvestorComponent implements OnInit {
       this.closeAnalyseView();
       return;
     }
-    this.showDetailView = false;
-    this.selectedScheme = null;
-    this.ledgerRows = [];
-    this.showAnalyseView = true;
-    this.loadAnalyseData();
-    setTimeout(() => {
-      const wrap = document.querySelector('.wrap');
-      if (wrap) {
-        wrap.scrollIntoView({ block: 'start', behavior: 'smooth' });
-      }
-    }, 40);
+    const schemeCode = this.focusedSchemeCode;
+    this.pendingAnalyseScroll = 'top';
+    this.router.navigate(['/portfolio'], {
+      queryParams: schemeCode ? { view: 'analyse', scheme: schemeCode } : { view: 'analyse' }
+    });
   }
 
   closeAnalyseView(): void {
-    this.showAnalyseView = false;
-    this.schemeFilter = 'all';
+    this.pendingReturnScroll = 'top';
+    this.router.navigate(['/portfolio']);
   }
 
   onAnalyseFiltersChanged(): void {
     if (this.showAnalyseView) {
+      this.lastLoadedAnalyseScopeKey = this.currentAnalyseScopeKey();
       this.loadAnalyseData();
     }
   }
@@ -1208,21 +1368,12 @@ export class InvestorComponent implements OnInit {
 
   openAnalyseForScheme(scheme: { schemeCode: string; schemeName: string }, event?: Event): void {
     event?.stopPropagation();
-    const canonicalFilter =
-      this.schemeCards.find(c => c.schemeCode === scheme.schemeCode)?.schemeName ?? scheme.schemeName;
-    this.schemeFilter = canonicalFilter;
-    this.showDetailView = false;
-    this.selectedScheme = null;
-    this.ledgerRows = [];
-    this.showAnalyseView = true;
     this.analyseChartMode = 'value';
-    this.loadAnalyseData(true);
-    setTimeout(() => {
-      const wrap = document.querySelector('.wrap');
-      if (wrap) {
-        wrap.scrollIntoView({ block: 'start', behavior: 'smooth' });
-      }
-    }, 40);
+    this.lastLoadedAnalyseScopeKey = null;
+    this.pendingAnalyseScroll = 'top';
+    this.router.navigate(['/portfolio'], {
+      queryParams: { view: 'analyse', scheme: scheme.schemeCode }
+    });
   }
 
   openFocusedSchemeLedger(): void {
@@ -1240,19 +1391,13 @@ export class InvestorComponent implements OnInit {
       this.onSchemeFilterChange('all');
       return;
     }
-    const filterName =
-      this.schemeCards.find(c => c.schemeCode === item.schemeCode)?.schemeName ?? item.schemeName;
     this.analyseChartMode = 'value';
-    this.schemeFilter = filterName;
-    this.loadPortfolioHistory();
-    this.loadAssetSplit();
-    this.loadMarketCapSplit();
-    setTimeout(() => {
-      const topbar = document.querySelector('.analyse-topbar');
-      if (topbar) {
-        topbar.scrollIntoView({ block: 'start', behavior: 'smooth' });
-      }
-    }, 30);
+    this.lastLoadedAnalyseScopeKey = null;
+    this.pendingAnalyseScroll = 'topbar';
+    this.router.navigate(['/portfolio'], {
+      queryParams: { view: 'analyse', scheme: item.schemeCode },
+      replaceUrl: true
+    });
   }
 
   loadSchemeBreakdown(): void {
