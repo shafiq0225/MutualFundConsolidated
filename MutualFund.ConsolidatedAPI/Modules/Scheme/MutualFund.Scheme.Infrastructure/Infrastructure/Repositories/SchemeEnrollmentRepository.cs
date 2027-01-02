@@ -47,6 +47,7 @@ namespace MutualFund.Scheme.Infrastructure.Repositories
             if (existing is null) return;
 
             existing.SchemeName = updated.SchemeName;
+            existing.FundName = updated.FundName;
             existing.IsApproved = updated.IsApproved;
             existing.UpdatedAt = updated.UpdatedAt;
 

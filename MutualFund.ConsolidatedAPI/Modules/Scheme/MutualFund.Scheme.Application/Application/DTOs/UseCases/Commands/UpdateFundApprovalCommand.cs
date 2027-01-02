@@ -8,12 +8,16 @@ namespace MutualFund.Scheme.Application.UseCases.Commands
     {
         private readonly IUnitOfWork _unitOfWork;
         private readonly ILogger<UpdateFundApprovalCommand> _logger;
+        private readonly ISchemeNavSyncService? _navSyncService;
 
-        public UpdateFundApprovalCommand(IUnitOfWork unitOfWork,
-            ILogger<UpdateFundApprovalCommand> logger)
+        public UpdateFundApprovalCommand(
+            IUnitOfWork unitOfWork,
+            ILogger<UpdateFundApprovalCommand> logger,
+            ISchemeNavSyncService? navSyncService = null)
         {
             _unitOfWork = unitOfWork;
             _logger = logger;
+            _navSyncService = navSyncService;
         }
 
         public async Task<int> ExecuteAsync(string fundCode, bool isApproved)
@@ -34,6 +38,9 @@ namespace MutualFund.Scheme.Application.UseCases.Commands
                 .UpdateApprovalBySchemeCodesAsync(schemeCodeList, isApproved);
 
             await _unitOfWork.CompleteAsync();
+
+            foreach (var code in schemeCodeList)
+                _navSyncService?.InvalidateSchemeCaches(code);
 
             _logger.LogInformation(
                 "Fund approval updated — FundCode={FundCode} IsApproved={IsApproved} SchemesAffected={Count}",

@@ -57,9 +57,9 @@ namespace MutualFund.Scheme.API.Controllers
         }
 
         [HttpPost]
-        public async Task<IActionResult> Create([FromBody] CreateSchemeEnrollmentDto dto)
+        public async Task<IActionResult> Create([FromBody] CreateSchemeEnrollmentDto dto, CancellationToken ct = default)
         {
-            var result = await _createCommand.ExecuteAsync(dto);
+            var result = await _createCommand.ExecuteAsync(dto, ct);
             _logQueue.RecordControllerActivity(HttpContext, "SCHEME_ENROLLED", "Scheme", null, null, $"Enrolled scheme {result.SchemeCode}");
             return CreatedAtAction(nameof(GetBySchemeCode),
                 new { schemeCode = result.SchemeCode }, result);
@@ -67,9 +67,9 @@ namespace MutualFund.Scheme.API.Controllers
 
         [HttpPut("{schemeCode}")]
         public async Task<IActionResult> Update(string schemeCode,
-            [FromBody] UpdateSchemeEnrollmentDto dto)
+            [FromBody] UpdateSchemeEnrollmentDto dto, CancellationToken ct = default)
         {
-            var result = await _updateCommand.ExecuteAsync(schemeCode, dto);
+            var result = await _updateCommand.ExecuteAsync(schemeCode, dto, ct);
             _logQueue.RecordControllerActivity(HttpContext, "SCHEME_UPDATED", "Scheme", null, null, $"Updated scheme {schemeCode} enrollment settings");
             return Ok(result);
         }

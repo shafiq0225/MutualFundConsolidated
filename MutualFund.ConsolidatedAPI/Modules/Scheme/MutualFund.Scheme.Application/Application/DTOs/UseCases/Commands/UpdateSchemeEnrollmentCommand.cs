@@ -10,16 +10,20 @@ namespace MutualFund.Scheme.Application.UseCases.Commands
     {
         private readonly IUnitOfWork _unitOfWork;
         private readonly ILogger<UpdateSchemeEnrollmentCommand> _logger;
+        private readonly ISchemeNavSyncService? _navSyncService;
 
-        public UpdateSchemeEnrollmentCommand(IUnitOfWork unitOfWork,
-            ILogger<UpdateSchemeEnrollmentCommand> logger)
+        public UpdateSchemeEnrollmentCommand(
+            IUnitOfWork unitOfWork,
+            ILogger<UpdateSchemeEnrollmentCommand> logger,
+            ISchemeNavSyncService? navSyncService = null)
         {
             _unitOfWork = unitOfWork;
             _logger = logger;
+            _navSyncService = navSyncService;
         }
 
         public async Task<SchemeEnrollmentDto> ExecuteAsync(
-            string schemeCode, UpdateSchemeEnrollmentDto dto)
+            string schemeCode, UpdateSchemeEnrollmentDto dto, CancellationToken ct = default)
         {
             var existing = await _unitOfWork.SchemeEnrollments
                 .GetBySchemeCodeAsync(schemeCode);
@@ -28,15 +32,27 @@ namespace MutualFund.Scheme.Application.UseCases.Commands
                 throw new NotFoundException("SchemeEnrollment", schemeCode);
 
             existing.SchemeName = dto.SchemeName.Trim();
-            existing.FundName = dto.FundName.Trim();
+            if (!string.IsNullOrWhiteSpace(dto.FundName))
+                existing.FundName = dto.FundName.Trim();
             existing.IsApproved = dto.IsApproved;
             existing.UpdatedAt = DateTime.UtcNow;
 
             await _unitOfWork.SchemeEnrollments.UpdateAsync(schemeCode, existing);
+            await _unitOfWork.DetailedSchemes.UpdateApprovalBySchemeCodeAsync(schemeCode, dto.IsApproved);
             await _unitOfWork.CompleteAsync();
 
             _logger.LogInformation(
-                "SchemeEnrollment updated — SchemeCode={Code}", schemeCode);
+                "SchemeEnrollment updated — SchemeCode={Code} IsApproved={Approved}",
+                schemeCode, dto.IsApproved);
+
+            _navSyncService?.InvalidateSchemeCaches(schemeCode);
+            if (existing.IsApproved && _navSyncService != null)
+            {
+                await _navSyncService.SyncApprovedSchemeAsync(schemeCode, ct);
+                var refreshed = await _unitOfWork.SchemeEnrollments.GetBySchemeCodeAsync(schemeCode);
+                if (refreshed != null)
+                    existing = refreshed;
+            }
 
             return MapToDto(existing);
         }
