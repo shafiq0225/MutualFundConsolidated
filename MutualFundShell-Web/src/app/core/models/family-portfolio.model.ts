@@ -2,6 +2,7 @@ export interface QuickReturnDto {
   label: string;
   returnPercent: number;
   periodGainAmount: number;
+  baseCapital?: number;
   cagrPercent?: number;
   isPositive: boolean;
   hasData: boolean;
@@ -26,8 +27,10 @@ export interface MemberSummaryDto {
   thisWeek?: QuickReturnDto | null;
   oneMonth?: QuickReturnDto | null;
   oneYear?: QuickReturnDto | null;
+  twoYear?: QuickReturnDto | null;
   threeYear?: QuickReturnDto | null;
   fiveYear?: QuickReturnDto | null;
+  tenYear?: QuickReturnDto | null;
   progressiveDailyReturns?: QuickReturnDto[];
   holdings?: HoldingCardDto[] | null;
 }
@@ -70,8 +73,10 @@ export interface HoldingCardDto {
   oneMonth?: QuickReturnDto | null;
   sixMonth?: QuickReturnDto | null;
   oneYear?: QuickReturnDto | null;
+  twoYear?: QuickReturnDto | null;
   threeYear?: QuickReturnDto | null;
   fiveYear?: QuickReturnDto | null;
+  tenYear?: QuickReturnDto | null;
   progressiveDailyReturns?: QuickReturnDto[];
   holdings?: HoldingCardDto[] | null;
 }

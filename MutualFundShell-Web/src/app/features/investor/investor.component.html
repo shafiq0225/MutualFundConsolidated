@@ -1,26 +1,44 @@
 <app-loading-spinner *ngIf="loading" message="Loading portfolio..."></app-loading-spinner>
 
 <!-- ===== Reusable donut + legend templates ===== -->
-<ng-template #donutTpl let-d>
+<ng-template #donutTpl let-d let-chartId="chartId" let-trackColor="trackColor">
   <svg [attr.width]="d.size" [attr.height]="d.size" [attr.viewBox]="'0 0 ' + d.size + ' ' + d.size" class="donut-chart">
     <circle [attr.cx]="d.cx" [attr.cy]="d.cy" [attr.r]="d.r" fill="none"
-            stroke="rgba(255,255,255,0.08)" [attr.stroke-width]="d.thickness"></circle>
+            [attr.stroke]="trackColor || 'rgba(255,255,255,0.08)'" [attr.stroke-width]="d.thickness"></circle>
     <circle *ngFor="let a of d.arcs" [attr.cx]="d.cx" [attr.cy]="d.cy" [attr.r]="d.r" fill="none"
             [attr.stroke]="a.color" [attr.stroke-width]="d.thickness"
             [attr.stroke-dasharray]="a.dasharray" [attr.stroke-dashoffset]="a.dashoffset"
             [attr.transform]="'rotate(-90 ' + d.cx + ' ' + d.cy + ')'"
-            (mousemove)="onArcHover($event, a)"
+            [class.active-seg]="chartId && isArcActive(chartId, a.key)"
+            [class.dimmed]="chartId && isArcDimmed(chartId, a.key)"
+            (mousemove)="onArcHover($event, a, chartId)"
             (mouseleave)="onArcLeave()"
             class="donut-segment">
     </circle>
   </svg>
 </ng-template>
 
-<ng-template #legendTpl let-items let-mini="mini">
-  <div *ngFor="let it of items">
-    <span [class]="mini ? 'scheme-legend-dot' : 'legend-dot'" [style.background]="it.color"></span>
-    <span [class]="mini ? 'scheme-legend-period' : 'legend-period'">{{ it.label }}</span>
-    <span [class]="(mini ? 'scheme-legend-figure ' : 'legend-figure ') + (it.positive ? 'gain' : 'loss')">{{ it.text }}</span>
+<ng-template #legendTpl let-items let-mini="mini" let-chartId="chartId" let-showCagr="showCagr" let-emptyNote="emptyNote">
+  <div *ngFor="let it of items"
+       [class]="mini ? 'scheme-legend-row' : 'legend-row'"
+       [class.highlighted]="chartId && isArcActive(chartId, it.key)"
+       [class.no-data]="!it.hasData"
+       [attr.title]="!it.hasData && it.note ? it.note : null"
+       (mouseenter)="chartId && onLegendHover($event, it, chartId)"
+       (mousemove)="chartId && onLegendHover($event, it, chartId)"
+       (mouseleave)="onArcLeave()">
+    <div [class]="mini ? 'scheme-legend-left' : 'legend-left'">
+      <span [class]="mini ? 'scheme-legend-dot' : 'legend-dot'" [style.background]="it.color"></span>
+      <span [class]="mini ? 'scheme-legend-period' : 'legend-period'">{{ it.label }}</span>
+    </div>
+    <div [class]="mini ? 'scheme-legend-right' : 'legend-right'">
+      <span [class]="!it.hasData ? (mini ? 'scheme-legend-unavailable' : 'legend-unavailable') : ((mini ? 'scheme-legend-figure ' : 'legend-figure ') + (it.positive ? 'gain' : 'loss'))">{{ it.text }}</span>
+      <span *ngIf="it.hasData && !mini && showCagr && it.cagrText" class="legend-cagr">{{ it.cagrText }}</span>
+    </div>
+  </div>
+  <div *ngIf="!items?.length && emptyNote"
+       [class]="mini ? 'scheme-legend-empty' : 'legend-empty'">
+    {{ emptyNote }}
   </div>
 </ng-template>
 
@@ -97,20 +115,34 @@
 
       <div class="donuts-row">
         <div class="donut-panel">
-          <ng-container *ngTemplateOutlet="donutTpl; context:{ $implicit: coverReturns?.donut }"></ng-container>
-          <div>
-            <div class="donut-panel-title">Returns by Period</div>
+          <ng-container *ngTemplateOutlet="donutTpl; context:{ $implicit: coverReturns?.donut, chartId: 'cover-ret' }"></ng-container>
+          <div class="donut-panel-body">
+            <div class="donut-panel-head">
+              <div class="donut-panel-title">Returns by Period</div>
+              <div class="period-scope-tabs" role="tablist" aria-label="Filter cover return periods">
+                <button type="button" class="period-tab" [class.active]="coverPeriodTab === 'all'" (click)="setCoverPeriodTab('all')">All</button>
+                <button type="button" class="period-tab" [class.active]="coverPeriodTab === 'short'" (click)="setCoverPeriodTab('short')">≤1Y</button>
+                <button type="button" class="period-tab" [class.active]="coverPeriodTab === 'long'" (click)="setCoverPeriodTab('long')">Multi-Year</button>
+              </div>
+            </div>
             <div class="donut-legend">
-              <ng-container *ngTemplateOutlet="legendTpl; context:{ $implicit: coverReturns?.legend }"></ng-container>
+              <ng-container *ngTemplateOutlet="legendTpl; context:{ $implicit: coverReturns?.legend, chartId: 'cover-ret', showCagr: true, emptyNote: coverReturns?.emptyNote }"></ng-container>
             </div>
           </div>
         </div>
         <div class="donut-panel">
-          <ng-container *ngTemplateOutlet="donutTpl; context:{ $implicit: coverPnl?.donut }"></ng-container>
-          <div>
-            <div class="donut-panel-title">P&amp;L by Period</div>
+          <ng-container *ngTemplateOutlet="donutTpl; context:{ $implicit: coverPnl?.donut, chartId: 'cover-pnl' }"></ng-container>
+          <div class="donut-panel-body">
+            <div class="donut-panel-head">
+              <div class="donut-panel-title">P&amp;L by Period</div>
+              <div class="period-scope-tabs" role="tablist" aria-label="Filter cover P&amp;L periods">
+                <button type="button" class="period-tab" [class.active]="coverPeriodTab === 'all'" (click)="setCoverPeriodTab('all')">All</button>
+                <button type="button" class="period-tab" [class.active]="coverPeriodTab === 'short'" (click)="setCoverPeriodTab('short')">≤1Y</button>
+                <button type="button" class="period-tab" [class.active]="coverPeriodTab === 'long'" (click)="setCoverPeriodTab('long')">Multi-Year</button>
+              </div>
+            </div>
             <div class="donut-legend">
-              <ng-container *ngTemplateOutlet="legendTpl; context:{ $implicit: coverPnl?.legend }"></ng-container>
+              <ng-container *ngTemplateOutlet="legendTpl; context:{ $implicit: coverPnl?.legend, chartId: 'cover-pnl', showCagr: false, emptyNote: coverPnl?.emptyNote }"></ng-container>
             </div>
           </div>
         </div>
@@ -810,6 +842,13 @@
           </select>
         </div>
       </div>
+      <div class="scheme-periods-bar" *ngIf="filteredSchemes.length > 0">
+        <div class="period-scope-tabs scheme-scope-tabs" role="tablist" aria-label="Filter scheme card period horizons">
+          <button type="button" class="period-tab" [class.active]="schemePeriodTab === 'all'" (click)="setSchemePeriodTab('all')">Card Periods: All</button>
+          <button type="button" class="period-tab" [class.active]="schemePeriodTab === 'short'" (click)="setSchemePeriodTab('short')">Short (≤1Y)</button>
+          <button type="button" class="period-tab" [class.active]="schemePeriodTab === 'long'" (click)="setSchemePeriodTab('long')">Multi-Year</button>
+        </div>
+      </div>
       <div class="scheme-grid">
         <div class="scheme-card" *ngFor="let s of filteredSchemes" (click)="openSchemeDetail(s)" tabindex="0" (keydown.enter)="openSchemeDetail(s)">
           <div class="scheme-top">
@@ -835,20 +874,20 @@
           </div>
           <div class="scheme-donuts">
             <div class="scheme-donut-panel">
-              <ng-container *ngTemplateOutlet="donutTpl; context:{ $implicit: s.returns.donut }"></ng-container>
-              <div>
+              <ng-container *ngTemplateOutlet="donutTpl; context:{ $implicit: s.returns.donut, chartId: s.schemeCode + '-ret', trackColor: 'rgba(27,42,74,0.08)' }"></ng-container>
+              <div class="scheme-donut-body">
                 <div class="scheme-donut-title">Returns by Period</div>
                 <div class="scheme-donut-legend">
-                  <ng-container *ngTemplateOutlet="legendTpl; context:{ $implicit: s.returns.legend, mini: true }"></ng-container>
+                  <ng-container *ngTemplateOutlet="legendTpl; context:{ $implicit: s.returns.legend, mini: true, chartId: s.schemeCode + '-ret', emptyNote: s.returns.emptyNote }"></ng-container>
                 </div>
               </div>
             </div>
             <div class="scheme-donut-panel">
-              <ng-container *ngTemplateOutlet="donutTpl; context:{ $implicit: s.pnl.donut }"></ng-container>
-              <div>
+              <ng-container *ngTemplateOutlet="donutTpl; context:{ $implicit: s.pnl.donut, chartId: s.schemeCode + '-pnl', trackColor: 'rgba(27,42,74,0.08)' }"></ng-container>
+              <div class="scheme-donut-body">
                 <div class="scheme-donut-title">P&amp;L by Period</div>
                 <div class="scheme-donut-legend">
-                  <ng-container *ngTemplateOutlet="legendTpl; context:{ $implicit: s.pnl.legend, mini: true }"></ng-container>
+                  <ng-container *ngTemplateOutlet="legendTpl; context:{ $implicit: s.pnl.legend, mini: true, chartId: s.schemeCode + '-pnl', emptyNote: s.pnl.emptyNote }"></ng-container>
                 </div>
               </div>
             </div>
@@ -1180,4 +1219,5 @@
   <span class="tooltip-dot" [style.background]="activeTooltip.color"></span>
   <span class="tooltip-label">{{ activeTooltip.label }}:</span>
   <span class="tooltip-val">{{ activeTooltip.value }}</span>
+  <span class="tooltip-extra" *ngIf="activeTooltip.note">{{ activeTooltip.note }}</span>
 </div>

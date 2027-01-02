@@ -21,8 +21,8 @@ namespace MutualFund.Investment.Application.Family.Queries
         private readonly INavRateService? _navRateService;
         private readonly PortfolioCacheState? _cacheState;
 
-        // 5 years + 30-day buffer so the last fetch always has enough history
-        private const int NavHistoryDays = 1856;
+        // 10 years + 35-day buffer so 2Y, 3Y, 5Y, and 10Y windows all resolve when stored history exists
+        private const int NavHistoryDays = 3685;
 
         public FamilyPortfolioQuery(
             IUnitOfWork unitOfWork,
@@ -127,8 +127,9 @@ namespace MutualFund.Investment.Application.Family.Queries
                     List<HoldingCardDto>? memberCards = null;
                     if (includeHoldings)
                     {
+                        var schemeEarliestMap = BuildSchemeEarliestPurchaseMap(mh);
                         memberCards = mh
-                            .Select(h => BuildHoldingCardDto(h, snapshotMap, navHistoryMap, fundNameMap, holidayMap))
+                            .Select(h => BuildHoldingCardDto(h, snapshotMap, navHistoryMap, fundNameMap, holidayMap, schemeEarliestMap))
                             .OrderBy(c => c.SchemeName)
                             .ToList();
                     }
@@ -148,12 +149,14 @@ namespace MutualFund.Investment.Application.Family.Queries
                         CategorySummary = GetCategorySummary(mh),
 
                         DayBefore = CalcMemberPreviousTwoNavsReturn("D-2", mh, navHistoryMap),
-                        Yesterday = CalcMemberLastTwoNavsReturn("Yest", mh, navHistoryMap),
+                        Yesterday = CalcMemberLastTwoNavsReturn("Yest", mh, snapshotMap, navHistoryMap),
                         ThisWeek = CalcMemberPeriodReturn("1W", 7, 0m, mh, snapshotMap, navHistoryMap),
                         OneMonth = CalcMemberPeriodReturn("1M", 30, 0m, mh, snapshotMap, navHistoryMap),
                         OneYear = CalcMemberPeriodReturn("1Y", 365, 1m, mh, snapshotMap, navHistoryMap),
+                        TwoYear = CalcMemberPeriodReturn("2Y", 730, 2m, mh, snapshotMap, navHistoryMap),
                         ThreeYear = CalcMemberPeriodReturn("3Y", 1095, 3m, mh, snapshotMap, navHistoryMap),
                         FiveYear = CalcMemberPeriodReturn("5Y", 1825, 5m, mh, snapshotMap, navHistoryMap),
+                        TenYear = CalcMemberPeriodReturn("10Y", 3650, 10m, mh, snapshotMap, navHistoryMap),
                         ProgressiveDailyReturns = CalcProgressiveDailyReturnsForHoldings(mh, navHistoryMap, holidayMap),
                         Holdings = memberCards
                     });
@@ -166,7 +169,7 @@ namespace MutualFund.Investment.Application.Family.Queries
                     ? Math.Round((totalGain / totalInvested) * 100, 4) : 0;
 
                 var familyYesterday = CalcMemberLastTwoNavsReturn(
-                    "Yest", holdingList, navHistoryMap);
+                    "Yest", holdingList, snapshotMap, navHistoryMap);
                 var (eq, dbt, hyb) = GetSchemeCategoryCounts(holdingList);
 
                 var dto = new FamilyOverviewDto
@@ -229,8 +232,9 @@ namespace MutualFund.Investment.Application.Family.Queries
                 var fundNameMap = fundNameTask.Result;
                 var holidayMap = holidayTask.Result;
 
+                var schemeEarliestMap = BuildSchemeEarliestPurchaseMap(holdingList);
                 var cards = holdingList
-                    .Select(h => BuildHoldingCardDto(h, snapshotMap, navHistoryMap, fundNameMap, holidayMap))
+                    .Select(h => BuildHoldingCardDto(h, snapshotMap, navHistoryMap, fundNameMap, holidayMap, schemeEarliestMap))
                     .ToList();
 
                 var totalInvested = cards.Sum(c => c.InvestedAmount);
@@ -274,12 +278,22 @@ namespace MutualFund.Investment.Application.Family.Queries
             }
         }
 
+        private static Dictionary<string, DateTime> BuildSchemeEarliestPurchaseMap(
+            IEnumerable<Domain.Entities.Holding> holdings) =>
+            holdings
+                .GroupBy(h => h.SchemeCode, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(
+                    g => g.Key,
+                    g => g.Min(x => x.PurchaseDate.Date),
+                    StringComparer.OrdinalIgnoreCase);
+
         private HoldingCardDto BuildHoldingCardDto(
             Domain.Entities.Holding h,
             Dictionary<int, (decimal currentNAV, decimal currentValue)> snapshotMap,
             Dictionary<string, List<NavRecord>> navHistoryMap,
             Dictionary<string, string> fundNameMap,
-            Dictionary<DateTime, string> holidayMap)
+            Dictionary<DateTime, string> holidayMap,
+            Dictionary<string, DateTime>? schemeEarliestMap = null)
         {
             var hasSnap = snapshotMap.TryGetValue(h.Id, out var snap);
             var currentNAV = hasSnap ? snap.currentNAV : 0;
@@ -289,6 +303,10 @@ namespace MutualFund.Investment.Application.Family.Queries
                 ? Math.Round((gain / h.InvestedAmount) * 100, 4) : 0;
 
             navHistoryMap.TryGetValue(h.SchemeCode, out var navHistory);
+            var schemeEarliestPurchase = schemeEarliestMap != null &&
+                schemeEarliestMap.TryGetValue(h.SchemeCode, out var earliestDt)
+                ? earliestDt
+                : h.PurchaseDate.Date;
 
             return new HoldingCardDto
             {
@@ -307,15 +325,17 @@ namespace MutualFund.Investment.Application.Family.Queries
                 GainPercent = gainPct,
                 IsGain = gain >= 0,
 
-                DayBefore = CalcQuickReturnPreviousTwoNavs("D-2", navHistory, h.Units),
-                Yesterday = CalcQuickReturnLastTwoNavs("Yest", navHistory, h.Units),
-                ThisWeek = CalcQuickReturn("1W", 7, 0m, navHistory, currentNAV, h.Units),
-                OneMonth = CalcQuickReturn("1M", 30, 0m, navHistory, currentNAV, h.Units),
-                SixMonth = CalcQuickReturn("6M", 180, 0m, navHistory, currentNAV, h.Units),
-                OneYear = CalcQuickReturn("1Y", 365, 1m, navHistory, currentNAV, h.Units),
-                ThreeYear = CalcQuickReturn("3Y", 1095, 3m, navHistory, currentNAV, h.Units),
-                FiveYear = CalcQuickReturn("5Y", 1825, 5m, navHistory, currentNAV, h.Units),
-                ProgressiveDailyReturns = CalcProgressiveDailyReturnsForScheme(navHistory, h.Units, holidayMap)
+                DayBefore = CalcQuickReturnPreviousTwoNavs("D-2", navHistory, h),
+                Yesterday = CalcQuickReturnLastTwoNavs("Yest", navHistory, h, currentValue),
+                ThisWeek = CalcQuickReturn("1W", 7, 0m, navHistory, h, currentNAV, currentValue, schemeEarliestPurchase),
+                OneMonth = CalcQuickReturn("1M", 30, 0m, navHistory, h, currentNAV, currentValue, schemeEarliestPurchase),
+                SixMonth = CalcQuickReturn("6M", 180, 0m, navHistory, h, currentNAV, currentValue, schemeEarliestPurchase),
+                OneYear = CalcQuickReturn("1Y", 365, 1m, navHistory, h, currentNAV, currentValue, schemeEarliestPurchase),
+                TwoYear = CalcQuickReturn("2Y", 730, 2m, navHistory, h, currentNAV, currentValue, schemeEarliestPurchase),
+                ThreeYear = CalcQuickReturn("3Y", 1095, 3m, navHistory, h, currentNAV, currentValue, schemeEarliestPurchase),
+                FiveYear = CalcQuickReturn("5Y", 1825, 5m, navHistory, h, currentNAV, currentValue, schemeEarliestPurchase),
+                TenYear = CalcQuickReturn("10Y", 3650, 10m, navHistory, h, currentNAV, currentValue, schemeEarliestPurchase),
+                ProgressiveDailyReturns = CalcProgressiveDailyReturnsForScheme(navHistory, h, holidayMap)
             };
         }
 
@@ -411,13 +431,15 @@ namespace MutualFund.Investment.Application.Family.Queries
                     WeekGainAmount = weekGainAmount,
                     IsWeekUp = weekReturn.GetValueOrDefault() >= 0,
 
-                    OneMonth = CalcPeriodDetail("1 Month", 30, 0m, navList, currentNAV, holding.Units),
-                    ThreeMonth = CalcPeriodDetail("3 Month", 90, 0m, navList, currentNAV, holding.Units),
-                    SixMonth = CalcPeriodDetail("6 Month", 180, 0m, navList, currentNAV, holding.Units),
-                    OneYear = CalcPeriodDetail("1 Year", 365, 1m, navList, currentNAV, holding.Units),
-                    ThreeYear = CalcPeriodDetail("3 Year", 1095, 3m, navList, currentNAV, holding.Units),
-                    FiveYear = CalcPeriodDetail("5 Year", 1825, 5m, navList, currentNAV, holding.Units),
-                    ProgressiveDailyReturns = CalcProgressiveDailyReturnsForScheme(navList, holding.Units, holidayMap)
+                    OneMonth = CalcPeriodDetail("1 Month", 30, 0m, navList, holding, currentNAV, currentValue),
+                    ThreeMonth = CalcPeriodDetail("3 Month", 90, 0m, navList, holding, currentNAV, currentValue),
+                    SixMonth = CalcPeriodDetail("6 Month", 180, 0m, navList, holding, currentNAV, currentValue),
+                    OneYear = CalcPeriodDetail("1 Year", 365, 1m, navList, holding, currentNAV, currentValue),
+                    TwoYear = CalcPeriodDetail("2 Year", 730, 2m, navList, holding, currentNAV, currentValue),
+                    ThreeYear = CalcPeriodDetail("3 Year", 1095, 3m, navList, holding, currentNAV, currentValue),
+                    FiveYear = CalcPeriodDetail("5 Year", 1825, 5m, navList, holding, currentNAV, currentValue),
+                    TenYear = CalcPeriodDetail("10 Year", 3650, 10m, navList, holding, currentNAV, currentValue),
+                    ProgressiveDailyReturns = CalcProgressiveDailyReturnsForScheme(navList, holding, holidayMap)
                 });
             }
             catch (Exception ex)
@@ -434,17 +456,21 @@ namespace MutualFund.Investment.Application.Family.Queries
         // ══════════════════════════════════════════════════════════
 
         /// <summary>
-        /// Calculates return % and P&L between the last two available NAV dates
-        /// (e.g. Wednesday vs Tuesday, or Friday vs Thursday on weekends/Mondays).
+        /// Calculates actual lot-aware return % and P&amp;L between the last two available NAV dates.
+        /// Lots purchased after the prior trading day enter at InvestedAmount (0 phantom prior move).
         /// </summary>
         private QuickReturnDto CalcMemberLastTwoNavsReturn(
             string label,
             List<Domain.Entities.Holding> holdings,
+            Dictionary<int, (decimal currentNAV, decimal currentValue)> snapshotMap,
             Dictionary<string, List<NavRecord>> navHistoryMap)
         {
-            decimal totalLatestVal = 0;
-            decimal totalPreviousVal = 0;
-            int covered = 0;
+            if (holdings == null || holdings.Count == 0)
+                return new QuickReturnDto { Label = label, HasData = false };
+
+            var preStartItems = new List<PortfolioMapper.ValuationItem>();
+            var endItems = new List<PortfolioMapper.ValuationItem>();
+            decimal newCash = 0;
             DateTime previousNavDate = DateTime.MinValue;
 
             foreach (var h in holdings)
@@ -454,39 +480,41 @@ namespace MutualFund.Investment.Application.Family.Queries
                     continue;
 
                 var nav1 = navList[0].NAV;
-                var nav2 = navList.Count >= 2 ? navList[1].NAV : navList[0].NAV;
+                var prevRec = navList.Count >= 2 ? navList[1] : navList[0];
+                var hasSnap = snapshotMap.TryGetValue(h.Id, out var snap);
+                var endNav = hasSnap && snap.currentNAV > 0 ? snap.currentNAV : nav1;
+                var endFallback = hasSnap ? snap.currentValue : h.Units * endNav;
 
-                if (navList.Count >= 2 && navList[1].NavDate > previousNavDate)
-                {
-                    previousNavDate = navList[1].NavDate;
-                }
+                if (navList.Count >= 2 && prevRec.NavDate > previousNavDate)
+                    previousNavDate = prevRec.NavDate;
                 else if (previousNavDate == DateTime.MinValue && navList[0].NavDate != DateTime.MinValue)
-                {
                     previousNavDate = navList[0].NavDate;
-                }
 
-                totalLatestVal += h.Units * nav1;
-                totalPreviousVal += h.Units * nav2;
-                covered++;
+                endItems.Add(new PortfolioMapper.ValuationItem(
+                    h.InvestorUserId, h.SchemeCode, h.FolioNumber,
+                    h.Units, h.PurchaseNAV, h.InvestedAmount,
+                    endNav, endFallback));
+
+                if (h.PurchaseDate.Date <= prevRec.NavDate.Date)
+                {
+                    preStartItems.Add(new PortfolioMapper.ValuationItem(
+                        h.InvestorUserId, h.SchemeCode, h.FolioNumber,
+                        h.Units, h.PurchaseNAV, h.InvestedAmount,
+                        prevRec.NAV, h.Units * prevRec.NAV));
+                }
+                else
+                {
+                    newCash += h.InvestedAmount;
+                }
             }
 
-            if (covered == 0 || totalPreviousVal <= 0)
+            if (preStartItems.Count == 0)
                 return new QuickReturnDto { Label = label, HasData = false };
 
-            var gain = totalLatestVal - totalPreviousVal;
-            var pct = Math.Round((gain / totalPreviousVal) * 100, 4);
-
-            return new QuickReturnDto
-            {
-                Label = label,
-                ReturnPercent = pct,
-                PeriodGainAmount = Math.Round(gain, 2),
-                CagrPercent = 0,
-                IsPositive = gain >= 0,
-                HasData = true,
-                IsPartialPeriod = false,
-                ActualFromDate = previousNavDate != DateTime.MinValue ? previousNavDate.ToString("dd MMM yyyy") : string.Empty
-            };
+            return BuildFolioValuationPeriodReturn(
+                label, 0m, preStartItems, endItems, newCash,
+                isPartialPeriod: false,
+                actualFromDate: previousNavDate != DateTime.MinValue ? previousNavDate.ToString("dd MMM yyyy") : string.Empty);
         }
 
         /// <summary>
@@ -541,54 +569,74 @@ namespace MutualFund.Investment.Application.Family.Queries
         }
 
         /// <summary>
-        /// Calculates return % and P&L between the last two available NAV dates for a single scheme holding.
+        /// Calculates lot-aware return % and P&amp;L between the last two available NAV dates for a single holding.
+        /// Lots bought after the previous NAV date return HasData = false with InvestedAmount as BaseCapital.
         /// </summary>
         private QuickReturnDto CalcQuickReturnLastTwoNavs(
             string label,
             List<NavRecord>? navList,
-            decimal units)
+            Domain.Entities.Holding h,
+            decimal currentValue)
         {
-            if (navList == null || !navList.Any() || units <= 0)
+            if (navList == null || !navList.Any() || h.Units <= 0)
                 return new QuickReturnDto { Label = label, HasData = false };
 
             var nav1 = navList[0].NAV;
-            var nav2 = navList.Count >= 2 ? navList[1].NAV : navList[0].NAV;
+            var prevRec = navList.Count >= 2 ? navList[1] : navList[0];
 
-            var latestVal = units * nav1;
-            var previousVal = units * nav2;
-            var gain = latestVal - previousVal;
-            var pct = previousVal > 0
-                ? Math.Round((gain / previousVal) * 100, 4) : 0;
+            if (h.PurchaseDate.Date > prevRec.NavDate.Date)
+            {
+                return new QuickReturnDto
+                {
+                    Label = label,
+                    HasData = false,
+                    BaseCapital = h.InvestedAmount,
+                    PeriodGainAmount = Math.Round(currentValue - h.InvestedAmount, 4),
+                    IsPositive = currentValue >= h.InvestedAmount,
+                    ActualFromDate = h.PurchaseDate.ToString("dd MMM yyyy")
+                };
+            }
+
+            var endVal = h.Units * nav1;
+            var startVal = h.Units * prevRec.NAV;
+            var gain = endVal - startVal;
+            var pct = startVal > 0
+                ? Math.Round((gain / startVal) * 100, 4) : 0;
 
             return new QuickReturnDto
             {
                 Label = label,
                 ReturnPercent = pct,
-                PeriodGainAmount = Math.Round(gain, 2),
+                PeriodGainAmount = Math.Round(gain, 4),
+                BaseCapital = Math.Round(startVal, 4),
                 CagrPercent = 0,
                 IsPositive = gain >= 0,
                 HasData = true,
                 IsPartialPeriod = false,
-                ActualFromDate = navList.Count >= 2 ? navList[1].NavDate.ToString("dd MMM yyyy") : navList[0].NavDate.ToString("dd MMM yyyy")
+                ActualFromDate = navList.Count >= 2 ? prevRec.NavDate.ToString("dd MMM yyyy") : navList[0].NavDate.ToString("dd MMM yyyy")
             };
         }
 
         /// <summary>
-        /// Calculates return % and P&L between the 2nd and 3rd available NAV dates for a single scheme holding.
+        /// Calculates return % and P&amp;L between the 2nd and 3rd available NAV dates for a single scheme holding.
         /// </summary>
         private QuickReturnDto CalcQuickReturnPreviousTwoNavs(
             string label,
             List<NavRecord>? navList,
-            decimal units)
+            Domain.Entities.Holding h)
         {
-            if (navList == null || !navList.Any() || units <= 0)
+            if (navList == null || !navList.Any() || h.Units <= 0)
                 return new QuickReturnDto { Label = label, HasData = false };
 
             var nav2 = navList.Count >= 2 ? navList[1].NAV : navList[0].NAV;
             var nav3 = navList.Count >= 3 ? navList[2].NAV : (navList.Count >= 2 ? navList[1].NAV : navList[0].NAV);
+            var date3 = navList.Count >= 3 ? navList[2].NavDate : (navList.Count >= 2 ? navList[1].NavDate : navList[0].NavDate);
 
-            var val2 = units * nav2;
-            var val3 = units * nav3;
+            if (h.PurchaseDate.Date > date3.Date)
+                return new QuickReturnDto { Label = label, HasData = false };
+
+            var val2 = h.Units * nav2;
+            var val3 = h.Units * nav3;
             var gain = val2 - val3;
             var pct = val3 > 0
                 ? Math.Round((gain / val3) * 100, 4) : 0;
@@ -597,7 +645,8 @@ namespace MutualFund.Investment.Application.Family.Queries
             {
                 Label = label,
                 ReturnPercent = pct,
-                PeriodGainAmount = Math.Round(gain, 2),
+                PeriodGainAmount = Math.Round(gain, 4),
+                BaseCapital = Math.Round(val3, 4),
                 CagrPercent = 0,
                 IsPositive = gain >= 0,
                 HasData = true,
@@ -639,8 +688,9 @@ namespace MutualFund.Investment.Application.Family.Queries
                     continue;
                 }
 
-                decimal valNew = 0;
-                decimal valOld = 0;
+                var newItems = new List<PortfolioMapper.ValuationItem>();
+                var oldItems = new List<PortfolioMapper.ValuationItem>();
+                decimal newCashOnDay = 0;
                 int covered = 0;
                 DateTime oldDate = DateTime.MinValue;
 
@@ -650,7 +700,7 @@ namespace MutualFund.Investment.Application.Family.Queries
                         continue;
 
                     int idx = FindExactDateIndexDesc(navs, d);
-                    if (idx < 0)
+                    if (idx < 0 || h.PurchaseDate.Date > d.Date)
                         continue;
 
                     var navNew = navs[idx].NAV;
@@ -660,8 +710,22 @@ namespace MutualFund.Investment.Application.Family.Queries
 
                     if (prevDate > oldDate) oldDate = prevDate;
 
-                    valNew += h.Units * navNew;
-                    valOld += h.Units * navOld;
+                    newItems.Add(new PortfolioMapper.ValuationItem(
+                        h.InvestorUserId, h.SchemeCode, h.FolioNumber,
+                        h.Units, h.PurchaseNAV, h.InvestedAmount,
+                        navNew, h.InvestedAmount));
+
+                    if (h.PurchaseDate.Date <= prevDate.Date)
+                    {
+                        oldItems.Add(new PortfolioMapper.ValuationItem(
+                            h.InvestorUserId, h.SchemeCode, h.FolioNumber,
+                            h.Units, h.PurchaseNAV, h.InvestedAmount,
+                            navOld, h.Units * navOld));
+                    }
+                    else
+                    {
+                        newCashOnDay += h.InvestedAmount;
+                    }
                     covered++;
                 }
 
@@ -672,6 +736,8 @@ namespace MutualFund.Investment.Application.Family.Queries
                     continue;
                 }
 
+                var valNew = PortfolioMapper.CalculateAggregateCurrentValue(newItems);
+                var valOld = PortfolioMapper.CalculateAggregateCurrentValue(oldItems) + newCashOnDay;
                 if (valOld <= 0) continue;
 
                 var gain = valNew - valOld;
@@ -682,6 +748,7 @@ namespace MutualFund.Investment.Application.Family.Queries
                     Label = d.ToString("ddd, dd MMM", CultureInfo.InvariantCulture),
                     ReturnPercent = pct,
                     PeriodGainAmount = Math.Round(gain, 2),
+                    BaseCapital = Math.Round(valOld, 2),
                     CagrPercent = 0,
                     IsPositive = gain >= 0,
                     HasData = true,
@@ -697,11 +764,11 @@ namespace MutualFund.Investment.Application.Family.Queries
 
         private List<QuickReturnDto> CalcProgressiveDailyReturnsForScheme(
             List<NavRecord>? navs,
-            decimal units,
+            Domain.Entities.Holding h,
             Dictionary<DateTime, string> holidayMap)
         {
             var list = new List<QuickReturnDto>();
-            if (navs == null || !navs.Any() || units <= 0) return list;
+            if (navs == null || !navs.Any() || h.Units <= 0) return list;
 
             var latestNavDate = navs[0].NavDate;
             var weekDatesDesc = ResolveProgressiveWeekDates(latestNavDate, holidayMap);
@@ -727,8 +794,28 @@ namespace MutualFund.Investment.Application.Family.Queries
                 var navOld = hasPrev ? navs[idx + 1].NAV : navs[idx].NAV;
                 var prevDate = hasPrev ? navs[idx + 1].NavDate : navs[idx].NavDate;
 
-                var valNew = units * navNew;
-                var valOld = units * navOld;
+                if (h.PurchaseDate.Date > d.Date)
+                {
+                    list.Add(new QuickReturnDto
+                    {
+                        Label = d.ToString("ddd, dd MMM", CultureInfo.InvariantCulture),
+                        ReturnPercent = 0,
+                        PeriodGainAmount = 0,
+                        BaseCapital = 0,
+                        CagrPercent = 0,
+                        IsPositive = true,
+                        HasData = true,
+                        IsPartialPeriod = false,
+                        ActualFromDate = prevDate.ToString("dd MMM", CultureInfo.InvariantCulture)
+                    });
+                    continue;
+                }
+
+                var (valNew, _, _) = PortfolioMapper.CalculateValuation(
+                    h.Units, navNew, h.PurchaseNAV, h.InvestedAmount);
+                var valOld = h.PurchaseDate.Date <= prevDate.Date
+                    ? h.Units * navOld
+                    : h.InvestedAmount;
                 if (valOld <= 0) continue;
 
                 var gain = valNew - valOld;
@@ -738,7 +825,8 @@ namespace MutualFund.Investment.Application.Family.Queries
                 {
                     Label = d.ToString("ddd, dd MMM", CultureInfo.InvariantCulture),
                     ReturnPercent = pct,
-                    PeriodGainAmount = Math.Round(gain, 2),
+                    PeriodGainAmount = Math.Round(gain, 4),
+                    BaseCapital = Math.Round(valOld, 4),
                     CagrPercent = 0,
                     IsPositive = gain >= 0,
                     HasData = true,
@@ -833,9 +921,8 @@ namespace MutualFund.Investment.Application.Family.Queries
         }
 
         /// <summary>
-        /// Calculates period return across all holdings belonging to one member.
-        /// Fallback: if no NAV exists at the target date, the earliest available
-        /// NAV record is used so the user always sees a value.
+        /// Calculates lot-aware portfolio period return and P&amp;L over [targetDate .. Today]
+        /// with exact PortfolioMapper folio parity to Portfolio Summary and GetPortfolioHistoryQuery.
         /// </summary>
         private QuickReturnDto CalcMemberPeriodReturn(
             string label,
@@ -845,202 +932,304 @@ namespace MutualFund.Investment.Application.Family.Queries
             Dictionary<int, (decimal currentNAV, decimal currentValue)> snapshotMap,
             Dictionary<string, List<NavRecord>> navHistoryMap)
         {
-            decimal totalCurrentValue = 0;
-            decimal totalPeriodAgoValue = 0;
-            int covered = 0;
-            var earliestDateUsed = DateTime.MinValue;
-            bool isPartial = false;
+            if (holdings == null || holdings.Count == 0)
+                return new QuickReturnDto { Label = label, HasData = false };
+
+            var targetDate = DateTime.Today.AddDays(-daysBack).Date;
+            var earliestPortfolioPurchase = holdings.Min(h => h.PurchaseDate.Date);
+
+            var preStartItems = new List<PortfolioMapper.ValuationItem>();
+            var endItems = new List<PortfolioMapper.ValuationItem>();
+            decimal newCash = 0;
 
             foreach (var h in holdings)
             {
-                totalCurrentValue += snapshotMap.TryGetValue(h.Id, out var snap)
-                    ? snap.currentValue : h.InvestedAmount;
+                var hasSnap = snapshotMap.TryGetValue(h.Id, out var snap);
+                var currentNav = hasSnap ? snap.currentNAV : 0m;
+                var fallbackEnd = hasSnap ? snap.currentValue : h.InvestedAmount;
+
+                if (h.PurchaseDate.Date > targetDate)
+                {
+                    newCash += h.InvestedAmount;
+                    endItems.Add(new PortfolioMapper.ValuationItem(
+                        h.InvestorUserId, h.SchemeCode, h.FolioNumber,
+                        h.Units, h.PurchaseNAV, h.InvestedAmount,
+                        currentNav, fallbackEnd));
+                    continue;
+                }
 
                 if (!navHistoryMap.TryGetValue(h.SchemeCode, out var navList)
                     || navList == null || !navList.Any())
                     continue;
 
-                var targetDate = DateTime.Today.AddDays(-daysBack).Date;
+                var record = FindStrictPeriodNavRecord(navList, targetDate);
+                if (record == null)
+                    continue;
 
-                // NavHistory is ordered descending by NavDate: binary search in O(log N) with zero allocations.
-                var record = FindPeriodNavRecord(navList, targetDate, out var isAnyPartial);
-                if (record == null) continue;
-                if (isAnyPartial) isPartial = true;
-                // ───────────────────────────────────────────────────
+                preStartItems.Add(new PortfolioMapper.ValuationItem(
+                    h.InvestorUserId, h.SchemeCode, h.FolioNumber,
+                    h.Units, h.PurchaseNAV, h.InvestedAmount,
+                    record.NAV, h.Units * record.NAV));
 
-                if (record.NavDate > earliestDateUsed)
-                    earliestDateUsed = record.NavDate;
-
-                totalPeriodAgoValue += h.Units * record.NAV;
-                covered++;
+                endItems.Add(new PortfolioMapper.ValuationItem(
+                    h.InvestorUserId, h.SchemeCode, h.FolioNumber,
+                    h.Units, h.PurchaseNAV, h.InvestedAmount,
+                    currentNav, fallbackEnd));
             }
 
-            if (covered == 0 || totalPeriodAgoValue <= 0)
+            if (preStartItems.Count == 0)
+            {
+                if (CanUseSinceInceptionFallback(earliestPortfolioPurchase, DateTime.Today, years))
+                {
+                    return BuildFolioValuationPeriodReturn(
+                        label, years,
+                        preStartItems: new List<PortfolioMapper.ValuationItem>(),
+                        endItems: endItems,
+                        newCash: newCash,
+                        isPartialPeriod: true,
+                        actualFromDate: FormatSinceInceptionLabel(earliestPortfolioPurchase));
+                }
+
+                return new QuickReturnDto
+                {
+                    Label = label,
+                    HasData = false,
+                    IsPartialPeriod = false,
+                    ActualFromDate = earliestPortfolioPurchase.ToString("dd MMM yyyy")
+                };
+            }
+
+            var hasMidPeriodCashflows = newCash > 0;
+            return BuildFolioValuationPeriodReturn(
+                label, years, preStartItems, endItems, newCash,
+                isPartialPeriod: hasMidPeriodCashflows,
+                actualFromDate: hasMidPeriodCashflows
+                    ? $"Includes ₹{Math.Round(newCash, 0).ToString("N0", CultureInfo.InvariantCulture)} invested in period"
+                    : string.Empty);
+        }
+
+        private static QuickReturnDto BuildFolioValuationPeriodReturn(
+            string label,
+            decimal years,
+            List<PortfolioMapper.ValuationItem> preStartItems,
+            List<PortfolioMapper.ValuationItem> endItems,
+            decimal newCash,
+            bool isPartialPeriod,
+            string actualFromDate)
+        {
+            var vStart = PortfolioMapper.CalculateAggregateCurrentValue(preStartItems);
+            var vEnd = PortfolioMapper.CalculateAggregateCurrentValue(endItems);
+            var baseCapital = vStart + newCash;
+            if (baseCapital <= 0)
                 return new QuickReturnDto { Label = label, HasData = false };
 
-            var gain = totalCurrentValue - totalPeriodAgoValue;
-            var pct = Math.Round((gain / totalPeriodAgoValue) * 100, 4);
-
-            // CAGR — only meaningful for periods ≥ 1 year
+            var gain = Math.Round(vEnd - baseCapital, 2);
+            var pct = Math.Round((gain / baseCapital) * 100, 4);
             decimal cagr = 0;
-            if (years > 0 && totalPeriodAgoValue > 0)
+            if (years > 0 && !isPartialPeriod)
             {
-                // Use actual elapsed years when partial period
-                var actualYears = isPartial && earliestDateUsed != DateTime.MinValue
-                    ? Math.Max(
-                        (decimal)(DateTime.Today - earliestDateUsed).TotalDays / 365m,
-                        0.01m)
-                    : years;
-
-                cagr = Math.Round(
-                    (decimal)(Math.Pow(
-                        (double)(totalCurrentValue / totalPeriodAgoValue),
-                        (double)(1m / actualYears)) - 1) * 100, 4);
+                (_, _, cagr) = ComputePointToPointMetrics(baseCapital, vEnd, years);
             }
 
             return new QuickReturnDto
             {
                 Label = label,
                 ReturnPercent = pct,
-                PeriodGainAmount = Math.Round(gain, 2),
+                PeriodGainAmount = gain,
+                BaseCapital = Math.Round(baseCapital, 2),
                 CagrPercent = cagr,
-                IsPositive = pct >= 0,
+                IsPositive = gain >= 0,
                 HasData = true,
-                IsPartialPeriod = isPartial,
-                ActualFromDate = isPartial && earliestDateUsed != DateTime.MinValue
-                    ? earliestDateUsed.ToString("dd MMM yyyy")
-                    : string.Empty
+                IsPartialPeriod = isPartialPeriod,
+                ActualFromDate = actualFromDate
             };
         }
 
+        private static decimal? GetSinceInceptionFallbackMinYears(decimal periodYears) => periodYears switch
+        {
+            1m => 0.6m,
+            2m => 1.1m,
+            >= 3m => periodYears - 0.4m,
+            _ => null
+        };
+
+        private static bool CanUseSinceInceptionFallback(DateTime earliestPurchaseDate, DateTime asOfDate, decimal periodYears)
+        {
+            var minYears = GetSinceInceptionFallbackMinYears(periodYears);
+            if (!minYears.HasValue) return false;
+            var elapsedYears = (decimal)(asOfDate.Date - earliestPurchaseDate.Date).TotalDays / 365m;
+            return Math.Round(elapsedYears, 1, MidpointRounding.AwayFromZero) >= minYears.Value;
+        }
+
+        private static string FormatSinceInceptionLabel(DateTime earliestPurchaseDate) =>
+            $"Since Inception ({earliestPurchaseDate.ToString("MMM", CultureInfo.InvariantCulture)} '{earliestPurchaseDate.ToString("yy", CultureInfo.InvariantCulture)})";
+
         /// <summary>
-        /// Calculates period return for a single scheme holding.
-        /// Same fallback logic as CalcMemberPeriodReturn.
+        /// Calculates lot-aware period return for a single holding lot.
+        /// Uses scheme-level proximity fallback (1Y >= 0.6Y, 2Y >= 1.1Y, >=3Y: years - 0.4) to
+        /// Since Inception only when the scheme itself has no strict target-date lot history.
         /// </summary>
         private QuickReturnDto CalcQuickReturn(
             string label,
             int daysBack,
             decimal years,
             List<NavRecord>? navList,
+            Domain.Entities.Holding h,
             decimal currentNAV,
-            decimal units)
+            decimal currentValue,
+            DateTime schemeEarliestPurchase)
         {
             if (navList == null || !navList.Any() || currentNAV <= 0)
                 return new QuickReturnDto { Label = label, HasData = false };
 
             var targetDate = DateTime.Today.AddDays(-daysBack).Date;
-            var record = FindPeriodNavRecord(navList, targetDate, out var isPartial);
-            if (record == null)
-                return new QuickReturnDto { Label = label, HasData = false };
 
-            var periodAgoValue = units * record.NAV;
-            var currentValue = units * currentNAV;
-            var gain = currentValue - periodAgoValue;
-            var pct = periodAgoValue > 0
-                ? Math.Round((gain / periodAgoValue) * 100, 4) : 0;
-
-            decimal cagr = 0;
-            if (years > 0 && periodAgoValue > 0)
+            if (h.PurchaseDate.Date > targetDate)
             {
-                var actualYears = isPartial
-                    ? Math.Max(
-                        (decimal)(DateTime.Today - record.NavDate).TotalDays / 365m,
-                        0.01m)
-                    : years;
+                var unroundedCurrent = (h.PurchaseNAV > 0 && Math.Abs(currentNAV - h.PurchaseNAV) < 0.0001m)
+                    ? h.InvestedAmount
+                    : h.Units * currentNAV;
+                var gainSincePurchase = Math.Round(currentValue - h.InvestedAmount, 4);
 
-                cagr = Math.Round(
-                    (decimal)(Math.Pow(
-                        (double)(currentValue / periodAgoValue),
-                        (double)(1m / actualYears)) - 1) * 100, 4);
+                var schemeHasStrictPreTargetHistory =
+                    schemeEarliestPurchase.Date <= targetDate &&
+                    FindStrictPeriodNavRecord(navList, targetDate) != null;
+
+                if (!schemeHasStrictPreTargetHistory &&
+                    CanUseSinceInceptionFallback(schemeEarliestPurchase, DateTime.Today, years))
+                {
+                    var exactFallbackGain = Math.Round(unroundedCurrent - h.InvestedAmount, 4);
+                    var exactFallbackPct = h.InvestedAmount > 0
+                        ? Math.Round((exactFallbackGain / h.InvestedAmount) * 100, 4) : 0;
+
+                    return new QuickReturnDto
+                    {
+                        Label = label,
+                        ReturnPercent = exactFallbackPct,
+                        PeriodGainAmount = exactFallbackGain,
+                        BaseCapital = h.InvestedAmount,
+                        CagrPercent = 0,
+                        IsPositive = exactFallbackGain >= 0,
+                        HasData = true,
+                        IsPartialPeriod = true,
+                        ActualFromDate = FormatSinceInceptionLabel(schemeEarliestPurchase)
+                    };
+                }
+
+                return new QuickReturnDto
+                {
+                    Label = label,
+                    HasData = false,
+                    BaseCapital = h.InvestedAmount,
+                    PeriodGainAmount = gainSincePurchase,
+                    IsPositive = gainSincePurchase >= 0,
+                    ActualFromDate = schemeEarliestPurchase.ToString("dd MMM yyyy", CultureInfo.InvariantCulture)
+                };
             }
+
+            var record = FindStrictPeriodNavRecord(navList, targetDate);
+            if (record == null)
+            {
+                var earliest = GetEarliestPositiveNavDate(navList);
+                return new QuickReturnDto
+                {
+                    Label = label,
+                    HasData = false,
+                    IsPartialPeriod = false,
+                    ActualFromDate = earliest.HasValue ? earliest.Value.ToString("dd MMM yyyy") : string.Empty
+                };
+            }
+
+            var startVal = h.Units * record.NAV;
+            var (pct, gain, cagr) = ComputePointToPointMetrics(
+                startVal, currentValue, years, precision: 4);
 
             return new QuickReturnDto
             {
                 Label = label,
                 ReturnPercent = pct,
-                PeriodGainAmount = Math.Round(gain, 2),
+                PeriodGainAmount = gain,
+                BaseCapital = Math.Round(startVal, 4),
                 CagrPercent = cagr,
-                IsPositive = pct >= 0,
+                IsPositive = gain >= 0,
                 HasData = true,
-                IsPartialPeriod = isPartial,
-                ActualFromDate = isPartial
-                    ? record.NavDate.ToString("dd MMM yyyy")
-                    : string.Empty
+                IsPartialPeriod = false,
+                ActualFromDate = string.Empty
             };
         }
 
         /// <summary>
-        /// Calculates period return for the scheme detail screen.
-        /// Same fallback logic — uses earliest available NAV if history is short.
+        /// Calculates actual historical period return for the scheme detail screen.
         /// </summary>
         private PeriodDetailDto CalcPeriodDetail(
             string label,
             int daysBack,
             decimal years,
             List<NavRecord> navList,
+            Domain.Entities.Holding holding,
             decimal currentNAV,
-            decimal units)
+            decimal currentValue)
         {
             if (!navList.Any() || currentNAV <= 0)
                 return new PeriodDetailDto { Label = label, HasData = false };
 
             var latestDate = navList[0].NavDate;
-            var targetDate = latestDate.AddDays(-daysBack);
+            var targetDate = latestDate.AddDays(-daysBack).Date;
 
-            var record = navList
-                .Where(n => n.NavDate.Date <= targetDate.Date)
-                .OrderByDescending(n => n.NavDate)
-                .FirstOrDefault();
-
-            bool isPartial = false;
-
-            // ── FALLBACK ────────────────────────────────────────────
-            if (record == null || record.NAV <= 0)
+            if (holding.PurchaseDate.Date > targetDate)
             {
-                record = navList
-                    .OrderBy(n => n.NavDate)
-                    .FirstOrDefault(n => n.NAV > 0);
+                if (CanUseSinceInceptionFallback(holding.PurchaseDate, latestDate, years))
+                {
+                    var (fbPct, fbGain, _) = ComputePointToPointMetrics(
+                        holding.InvestedAmount, currentValue, 0m);
+                    return new PeriodDetailDto
+                    {
+                        Label = label,
+                        ReturnPercent = fbPct,
+                        PeriodGainAmount = fbGain,
+                        CagrPercent = 0,
+                        IsPositive = fbGain >= 0,
+                        HasData = true,
+                        IsPartialPeriod = true,
+                        ActualFromDate = FormatSinceInceptionLabel(holding.PurchaseDate)
+                    };
+                }
 
-                if (record == null)
-                    return new PeriodDetailDto { Label = label, HasData = false };
-
-                isPartial = true;
+                return new PeriodDetailDto
+                {
+                    Label = label,
+                    HasData = false,
+                    IsPartialPeriod = false,
+                    ActualFromDate = holding.PurchaseDate.ToString("dd MMM yyyy")
+                };
             }
-            // ───────────────────────────────────────────────────────
 
-            var periodAgoValue = units * record.NAV;
-            var currentValue = units * currentNAV;
-            var gain = currentValue - periodAgoValue;
-            var pct = periodAgoValue > 0
-                ? Math.Round((gain / periodAgoValue) * 100, 4) : 0;
-
-            decimal cagr = 0;
-            if (years > 0 && periodAgoValue > 0)
+            var record = FindStrictPeriodNavRecord(navList, targetDate);
+            if (record == null)
             {
-                var actualYears = isPartial
-                    ? Math.Max(
-                        (decimal)(latestDate - record.NavDate).TotalDays / 365m,
-                        0.01m)
-                    : years;
-
-                cagr = Math.Round(
-                    (decimal)(Math.Pow(
-                        (double)(currentValue / periodAgoValue),
-                        (double)(1m / actualYears)) - 1) * 100, 4);
+                var earliest = GetEarliestPositiveNavDate(navList);
+                return new PeriodDetailDto
+                {
+                    Label = label,
+                    HasData = false,
+                    IsPartialPeriod = false,
+                    ActualFromDate = earliest.HasValue ? earliest.Value.ToString("dd MMM yyyy") : string.Empty
+                };
             }
+
+            var (pct, gain, cagr) = ComputePointToPointMetrics(
+                holding.Units * record.NAV, currentValue, years);
 
             return new PeriodDetailDto
             {
                 Label = label,
                 ReturnPercent = pct,
-                PeriodGainAmount = Math.Round(gain, 2),
+                PeriodGainAmount = gain,
                 CagrPercent = cagr,
-                IsPositive = pct >= 0,
+                IsPositive = gain >= 0,
                 HasData = true,
-                IsPartialPeriod = isPartial,
-                ActualFromDate = isPartial
-                    ? record.NavDate.ToString("dd MMM yyyy")
-                    : string.Empty
+                IsPartialPeriod = false,
+                ActualFromDate = string.Empty
             };
         }
 
@@ -1085,7 +1274,7 @@ namespace MutualFund.Investment.Application.Family.Queries
 
             using var conn = new MySqlConnection(_connString);
 
-            // ── Extended to 5Y + buffer ────────────────────────────
+            // ── Extended to 10Y + buffer ───────────────────────────
             var fromDate = DateTime.Today.AddDays(-NavHistoryDays);
 
             var sql = @"
@@ -1261,28 +1450,54 @@ namespace MutualFund.Investment.Application.Family.Queries
                 ThisWeek = m.ThisWeek,
                 OneMonth = m.OneMonth,
                 OneYear = m.OneYear,
+                TwoYear = m.TwoYear,
                 ThreeYear = m.ThreeYear,
                 FiveYear = m.FiveYear,
+                TenYear = m.TenYear,
                 ProgressiveDailyReturns = m.ProgressiveDailyReturns,
                 Holdings = null
             }).ToList()
         };
 
+        private static (decimal Pct, decimal Gain, decimal Cagr) ComputePointToPointMetrics(
+            decimal periodAgoValue,
+            decimal currentValue,
+            decimal years,
+            int precision = 2)
+        {
+            var gain = currentValue - periodAgoValue;
+            var pct = periodAgoValue > 0
+                ? Math.Round((gain / periodAgoValue) * 100, 4) : 0;
+
+            decimal cagr = 0;
+            if (years > 0 && periodAgoValue > 0)
+            {
+                cagr = Math.Round(
+                    (decimal)(Math.Pow(
+                        (double)(currentValue / periodAgoValue),
+                        (double)(1m / years)) - 1) * 100, 4);
+            }
+
+            return (pct, Math.Round(gain, precision), cagr);
+        }
+
         /// <summary>
-        /// Binary-searches descending-sorted NAV records for the latest entry on or before targetDate,
-        /// falling back to the earliest positive NAV record without sorting or allocating.
+        /// Binary-searches descending-sorted NAV records for the latest positive entry on or
+        /// before targetDate within a weekend/holiday window, returning null if insufficient history.
         /// </summary>
-        private static NavRecord? FindPeriodNavRecord(
+        private static NavRecord? FindStrictPeriodNavRecord(
             List<NavRecord> navListDesc,
             DateTime targetDate,
-            out bool isPartial)
+            int maxHolidayGapDays = 14)
         {
-            isPartial = false;
+            if (navListDesc == null || navListDesc.Count == 0)
+                return null;
+
             int lo = 0, hi = navListDesc.Count - 1, firstAtOrBefore = -1;
             while (lo <= hi)
             {
                 int mid = lo + ((hi - lo) >> 1);
-                if (navListDesc[mid].NavDate.Date <= targetDate)
+                if (navListDesc[mid].NavDate.Date <= targetDate.Date)
                 {
                     firstAtOrBefore = mid;
                     hi = mid - 1;
@@ -1293,18 +1508,31 @@ namespace MutualFund.Investment.Application.Family.Queries
                 }
             }
 
-            if (firstAtOrBefore >= 0 && navListDesc[firstAtOrBefore].NAV > 0)
-                return navListDesc[firstAtOrBefore];
+            if (firstAtOrBefore < 0)
+                return null;
+
+            var minAcceptableDate = targetDate.Date.AddDays(-maxHolidayGapDays);
+            for (int i = firstAtOrBefore; i < navListDesc.Count; i++)
+            {
+                if (navListDesc[i].NavDate.Date < minAcceptableDate)
+                    return null;
+                if (navListDesc[i].NAV > 0)
+                    return navListDesc[i];
+            }
+
+            return null;
+        }
+
+        private static DateTime? GetEarliestPositiveNavDate(List<NavRecord>? navListDesc)
+        {
+            if (navListDesc == null || navListDesc.Count == 0)
+                return null;
 
             for (int i = navListDesc.Count - 1; i >= 0; i--)
             {
                 if (navListDesc[i].NAV > 0)
-                {
-                    isPartial = true;
-                    return navListDesc[i];
-                }
+                    return navListDesc[i].NavDate.Date;
             }
-
             return null;
         }
 

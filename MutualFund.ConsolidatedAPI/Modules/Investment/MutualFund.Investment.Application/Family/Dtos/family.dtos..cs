@@ -48,8 +48,10 @@ namespace MutualFund.Investment.Application.Family.Dtos
         public QuickReturnDto? ThisWeek { get; set; }   // 7 days — required by new Passbook design
         public QuickReturnDto? OneMonth { get; set; }   // 1M
         public QuickReturnDto? OneYear { get; set; }   // 1Y
+        public QuickReturnDto? TwoYear { get; set; }   // 2Y
         public QuickReturnDto? ThreeYear { get; set; }   // 3Y
-        public QuickReturnDto? FiveYear { get; set; }   // 5Y ← NEW
+        public QuickReturnDto? FiveYear { get; set; }   // 5Y
+        public QuickReturnDto? TenYear { get; set; }   // 10Y
         public List<QuickReturnDto> ProgressiveDailyReturns { get; set; } = new();
 
         /// <summary>
@@ -101,8 +103,10 @@ namespace MutualFund.Investment.Application.Family.Dtos
         public QuickReturnDto? OneMonth { get; set; }
         public QuickReturnDto? SixMonth { get; set; }
         public QuickReturnDto? OneYear { get; set; }
-        public QuickReturnDto? ThreeYear { get; set; }   // ← NEW
-        public QuickReturnDto? FiveYear { get; set; }   // ← NEW
+        public QuickReturnDto? TwoYear { get; set; }
+        public QuickReturnDto? ThreeYear { get; set; }
+        public QuickReturnDto? FiveYear { get; set; }
+        public QuickReturnDto? TenYear { get; set; }
         public List<QuickReturnDto> ProgressiveDailyReturns { get; set; } = new();
     }
 
@@ -113,6 +117,7 @@ namespace MutualFund.Investment.Application.Family.Dtos
         public string Label { get; set; } = string.Empty;
         public decimal ReturnPercent { get; set; }
         public decimal PeriodGainAmount { get; set; }   // ← NEW: ₹ P&L for the period
+        public decimal BaseCapital { get; set; }        // Starting market value + in-period cash additions
         public decimal CagrPercent { get; set; }   // ← NEW: annualised CAGR
         public bool IsPositive { get; set; }
         public bool HasData { get; set; }
@@ -165,8 +170,10 @@ namespace MutualFund.Investment.Application.Family.Dtos
         public PeriodDetailDto? ThreeMonth { get; set; }
         public PeriodDetailDto? SixMonth { get; set; }
         public PeriodDetailDto? OneYear { get; set; }
+        public PeriodDetailDto? TwoYear { get; set; }
         public PeriodDetailDto? ThreeYear { get; set; }
-        public PeriodDetailDto? FiveYear { get; set; }   // ← NEW
+        public PeriodDetailDto? FiveYear { get; set; }
+        public PeriodDetailDto? TenYear { get; set; }
         public List<QuickReturnDto> ProgressiveDailyReturns { get; set; } = new();
     }
 
