@@ -5,6 +5,7 @@ using Dapper;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
+using MutualFund.Scheme.Domain.Helpers;
 using MutualFundNav.Domain.Common;
 using MySqlConnector;
 
@@ -29,6 +30,7 @@ namespace MutualFundNav.Application.UseCases.Commands
         private readonly IHttpClientFactory _httpClientFactory;
         private readonly ILogger<BackfillHistoricalNavCommand> _logger;
         private readonly IMemoryCache? _cache;
+        private readonly bool _readOnlyMode;
 
         public BackfillHistoricalNavCommand(
             IConfiguration configuration,
@@ -41,15 +43,26 @@ namespace MutualFundNav.Application.UseCases.Commands
             _httpClientFactory = httpClientFactory;
             _logger = logger;
             _cache = cache;
+            _readOnlyMode = configuration.GetValue<bool>("Database:ReadOnlyMode");
         }
 
-        public async Task<Result<HistoricalNavBackfillResult>> ExecuteAsync(CancellationToken ct = default)
+        public async Task<Result<HistoricalNavBackfillResult>> ExecuteAsync(
+            CancellationToken ct = default,
+            string? schemeCode = null)
         {
+            if (_readOnlyMode)
+            {
+                return Result<HistoricalNavBackfillResult>.Failure(
+                    "[ReadOnlyMode] Historical NAV backfill is disabled in read-only mode.");
+            }
+
             await RunLock.WaitAsync(ct);
             try
             {
                 await using var conn = new MySqlConnection(_connString);
                 await conn.OpenAsync(ct);
+
+                var trimmedCode = string.IsNullOrWhiteSpace(schemeCode) ? null : schemeCode.Trim();
 
                 const string schemeSql = @"
                     SELECT
@@ -73,9 +86,11 @@ namespace MutualFundNav.Application.UseCases.Commands
                         ) AS ExistingFundCode
                     FROM schemeenrollments se
                     WHERE se.IsApproved = 1
+                      AND (@SchemeCode IS NULL OR se.SchemeCode = @SchemeCode)
                     ORDER BY se.SchemeCode";
 
-                var schemes = (await conn.QueryAsync<SchemeBackfillMeta>(schemeSql)).ToList();
+                var schemes = (await conn.QueryAsync<SchemeBackfillMeta>(
+                    new CommandDefinition(schemeSql, new { SchemeCode = trimmedCode }, cancellationToken: ct))).ToList();
                 if (!schemes.Any())
                 {
                     return Result<HistoricalNavBackfillResult>.Success(
@@ -83,8 +98,9 @@ namespace MutualFundNav.Application.UseCases.Commands
                 }
 
                 var globalMaxDate = await conn.ExecuteScalarAsync<DateTime?>(
-                    "SELECT MAX(NavDate) FROM detailedschemes") ?? DateTime.Today;
+                    new CommandDefinition("SELECT MAX(NavDate) FROM detailedschemes", cancellationToken: ct)) ?? DateTime.Today;
 
+                Dictionary<string, ParsedAmfiNavRow>? amfiLookup = null;
                 var http = _httpClientFactory.CreateClient();
                 http.Timeout = TimeSpan.FromSeconds(15);
 
@@ -151,20 +167,48 @@ namespace MutualFundNav.Application.UseCases.Commands
                         continue;
                     }
 
-                    var parsedRows = ParseMfApiHistory(json, targetStart, targetEnd, existingDates);
-                    if (parsedRows.Count == 0)
+                    var mfApi = ParseMfApiResponse(json, targetStart, targetEnd, existingDates);
+                    if (mfApi.Rows.Count == 0)
                     {
                         continue;
                     }
 
-                    var fundName = Truncate(!string.IsNullOrWhiteSpace(scheme.FundName) ? scheme.FundName.Trim() : "Mutual Fund", 500);
-                    var schemeName = Truncate(!string.IsNullOrWhiteSpace(scheme.SchemeName) ? scheme.SchemeName.Trim() : scheme.SchemeCode, 500);
+                    ParsedAmfiNavRow? amfiMeta = null;
+                    if (string.IsNullOrWhiteSpace(scheme.FundName) || string.IsNullOrWhiteSpace(scheme.ExistingFundCode))
+                    {
+                        amfiLookup ??= await LoadLatestAmfiLookupAsync(conn, schemes, ct);
+                        amfiLookup.TryGetValue(scheme.SchemeCode, out amfiMeta);
+                    }
+
+                    var fundName = Truncate(
+                        FirstNonEmpty(scheme.FundName, amfiMeta?.FundName, mfApi.FundHouse, "Mutual Fund"),
+                        500);
+                    var derivedCode = FundCodeGenerator.Generate(fundName);
                     var fundCode = Truncate(
-                        !string.IsNullOrWhiteSpace(scheme.ExistingFundCode)
-                            ? scheme.ExistingFundCode.Trim()
-                            : DeriveFundCode(fundName),
+                        FirstNonEmpty(
+                            scheme.ExistingFundCode,
+                            amfiMeta?.FundCode,
+                            string.IsNullOrWhiteSpace(derivedCode) || string.Equals(derivedCode, "_MF", StringComparison.OrdinalIgnoreCase)
+                                ? "UNKNOWN_MF"
+                                : derivedCode),
                         100);
+                    var schemeName = Truncate(
+                        FirstNonEmpty(amfiMeta?.SchemeName, scheme.SchemeName, mfApi.SchemeName, scheme.SchemeCode),
+                        500);
                     var isApproved = scheme.IsApproved ? 1 : 0;
+
+                    if (string.IsNullOrWhiteSpace(scheme.FundName)
+                        && !string.Equals(fundName, "Mutual Fund", StringComparison.OrdinalIgnoreCase))
+                    {
+                        await conn.ExecuteAsync(
+                            new CommandDefinition(
+                                @"UPDATE schemeenrollments
+                                  SET FundName = @FundName
+                                  WHERE SchemeCode = @SchemeCode
+                                    AND (FundName IS NULL OR FundName = '')",
+                                new { scheme.SchemeCode, FundName = fundName },
+                                cancellationToken: ct));
+                    }
 
                     int schemeInserted = await InsertBatchAsync(
                         conn,
@@ -173,13 +217,14 @@ namespace MutualFundNav.Application.UseCases.Commands
                         scheme.SchemeCode,
                         schemeName,
                         isApproved,
-                        parsedRows,
+                        mfApi.Rows,
                         ct);
 
                     if (schemeInserted > 0)
                     {
                         schemesBackfilled++;
                         totalInserted += schemeInserted;
+                        _cache?.Remove($"scheme_detail_{scheme.SchemeCode}");
                         _logger.LogInformation(
                             "Backfilled {Count} historical NAV rows for {SchemeCode} ({SchemeName}).",
                             schemeInserted,
@@ -215,7 +260,7 @@ namespace MutualFundNav.Application.UseCases.Commands
             }
         }
 
-        private static List<(DateTime NavDate, decimal Nav)> ParseMfApiHistory(
+        private static ParsedMfApiResponse ParseMfApiResponse(
             string json,
             DateTime targetStart,
             DateTime targetEnd,
@@ -223,12 +268,23 @@ namespace MutualFundNav.Application.UseCases.Commands
         {
             var result = new List<(DateTime NavDate, decimal Nav)>();
             var seenDates = new HashSet<DateTime>(existingDates);
+            string? fundHouse = null;
+            string? schemeName = null;
 
             using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.TryGetProperty("meta", out var metaElem)
+                && metaElem.ValueKind == JsonValueKind.Object)
+            {
+                if (metaElem.TryGetProperty("fund_house", out var fhProp) && fhProp.ValueKind == JsonValueKind.String)
+                    fundHouse = fhProp.GetString();
+                if (metaElem.TryGetProperty("scheme_name", out var snProp) && snProp.ValueKind == JsonValueKind.String)
+                    schemeName = snProp.GetString();
+            }
+
             if (!doc.RootElement.TryGetProperty("data", out var dataElem)
                 || dataElem.ValueKind != JsonValueKind.Array)
             {
-                return result;
+                return new ParsedMfApiResponse(result, fundHouse, schemeName);
             }
 
             foreach (var item in dataElem.EnumerateArray())
@@ -269,7 +325,54 @@ namespace MutualFundNav.Application.UseCases.Commands
             }
 
             result.Sort((a, b) => a.NavDate.CompareTo(b.NavDate));
-            return result;
+            return new ParsedMfApiResponse(result, fundHouse, schemeName);
+        }
+
+        private async Task<Dictionary<string, ParsedAmfiNavRow>> LoadLatestAmfiLookupAsync(
+            MySqlConnection conn,
+            List<SchemeBackfillMeta> schemes,
+            CancellationToken ct)
+        {
+            var lookup = new Dictionary<string, ParsedAmfiNavRow>(StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                var latestFile = await conn.QueryFirstOrDefaultAsync<LatestNavFileRow>(
+                    new CommandDefinition(
+                        @"SELECT NavDate, FileContent
+                          FROM navfiles
+                          WHERE FileContent IS NOT NULL AND FileContent <> ''
+                          ORDER BY NavDate DESC
+                          LIMIT 1",
+                        cancellationToken: ct));
+
+                if (latestFile == null || string.IsNullOrWhiteSpace(latestFile.FileContent))
+                    return lookup;
+
+                var targetCodes = schemes
+                    .Select(s => s.SchemeCode)
+                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+                foreach (var row in AmfiNavFileParser.ParseForSchemes(latestFile.FileContent, latestFile.NavDate, targetCodes))
+                {
+                    lookup.TryAdd(row.SchemeCode, row);
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogWarning(ex, "Non-fatal error loading latest AMFI NAV file for metadata lookup.");
+            }
+
+            return lookup;
+        }
+
+        private static string FirstNonEmpty(params string?[] candidates)
+        {
+            foreach (var c in candidates)
+            {
+                if (!string.IsNullOrWhiteSpace(c))
+                    return c.Trim();
+            }
+            return string.Empty;
         }
 
         private static async Task<int> InsertBatchAsync(
@@ -326,17 +429,19 @@ namespace MutualFundNav.Application.UseCases.Commands
             return count;
         }
 
-        private static string DeriveFundCode(string fundName)
-        {
-            var cleaned = fundName
-                .Replace(" Mutual Fund", "_MF", StringComparison.OrdinalIgnoreCase)
-                .Replace(" ", string.Empty)
-                .Replace("-", string.Empty);
-            return string.IsNullOrWhiteSpace(cleaned) ? "UNKNOWN_MF" : cleaned;
-        }
-
         private static string Truncate(string value, int maxLength)
             => value.Length <= maxLength ? value : value[..maxLength];
+
+        private sealed record ParsedMfApiResponse(
+            List<(DateTime NavDate, decimal Nav)> Rows,
+            string? FundHouse,
+            string? SchemeName);
+
+        private sealed class LatestNavFileRow
+        {
+            public DateTime NavDate { get; set; }
+            public string FileContent { get; set; } = string.Empty;
+        }
 
         private sealed class SchemeBackfillMeta
         {

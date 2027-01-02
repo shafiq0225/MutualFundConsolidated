@@ -1,4 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
+using MutualFund.Scheme.Domain.Interfaces;
+using MutualFundNav.Application.Services;
 using MutualFundNav.Application.UseCases.Commands;
 
 namespace MutualFundNav.Application
@@ -10,6 +12,8 @@ namespace MutualFundNav.Application
             services.AddScoped<DownloadAndStoreNavCommand>();
             services.AddScoped<UpsertNavCommand>();
             services.AddScoped<BackfillHistoricalNavCommand>();
+            services.AddScoped<SchemeNavSyncService>();
+            services.AddScoped<ISchemeNavSyncService>(sp => sp.GetRequiredService<SchemeNavSyncService>());
             return services;
         }
     }

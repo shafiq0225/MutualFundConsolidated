@@ -1,3 +1,4 @@
+using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore;
 using MutualFund.Scheme.Domain.Entities;
 using MutualFund.Scheme.Domain.Interfaces;
@@ -31,11 +32,17 @@ namespace MutualFund.Scheme.Infrastructure.Repositories
                 .Distinct()
                 .ToListAsync();
 
-        public async Task UpdateApprovalByFundCodeAsync(
-            string fundCode, bool isApproved)
+        public Task UpdateApprovalByFundCodeAsync(string fundCode, bool isApproved) =>
+            UpdateApprovalAsync(d => d.FundCode == fundCode && d.IsApproved != isApproved, isApproved);
+
+        public Task UpdateApprovalBySchemeCodeAsync(string schemeCode, bool isApproved) =>
+            UpdateApprovalAsync(d => d.SchemeCode == schemeCode && d.IsApproved != isApproved, isApproved);
+
+        private async Task UpdateApprovalAsync(
+            Expression<Func<DetailedScheme, bool>> predicate, bool isApproved)
         {
             var schemes = await _context.DetailedSchemes
-                .Where(d => d.FundCode == fundCode)
+                .Where(predicate)
                 .ToListAsync();
 
             if (schemes.Count == 0) return;

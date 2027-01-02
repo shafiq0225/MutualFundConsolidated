@@ -10,15 +10,19 @@ namespace MutualFund.Scheme.Application.UseCases.Commands
     {
         private readonly IUnitOfWork _unitOfWork;
         private readonly ILogger<CreateSchemeEnrollmentCommand> _logger;
+        private readonly ISchemeNavSyncService? _navSyncService;
 
-        public CreateSchemeEnrollmentCommand(IUnitOfWork unitOfWork,
-            ILogger<CreateSchemeEnrollmentCommand> logger)
+        public CreateSchemeEnrollmentCommand(
+            IUnitOfWork unitOfWork,
+            ILogger<CreateSchemeEnrollmentCommand> logger,
+            ISchemeNavSyncService? navSyncService = null)
         {
             _unitOfWork = unitOfWork;
             _logger = logger;
+            _navSyncService = navSyncService;
         }
 
-        public async Task<SchemeEnrollmentDto> ExecuteAsync(CreateSchemeEnrollmentDto dto)
+        public async Task<SchemeEnrollmentDto> ExecuteAsync(CreateSchemeEnrollmentDto dto, CancellationToken ct = default)
         {
             if (await _unitOfWork.SchemeEnrollments.ExistsBySchemeCodeAsync(dto.SchemeCode))
                 throw new DuplicateException("SchemeEnrollment", dto.SchemeCode);
@@ -27,7 +31,7 @@ namespace MutualFund.Scheme.Application.UseCases.Commands
             {
                 SchemeCode = dto.SchemeCode.Trim(),
                 SchemeName = dto.SchemeName.Trim(),
-                FundName = dto.FundName.Trim(),
+                FundName = dto.FundName?.Trim() ?? string.Empty,
                 IsApproved = dto.IsApproved,
                 CreatedAt = DateTime.UtcNow
             };
@@ -38,6 +42,15 @@ namespace MutualFund.Scheme.Application.UseCases.Commands
             _logger.LogInformation(
                 "SchemeEnrollment created — SchemeCode={Code} IsApproved={Approved}",
                 entity.SchemeCode, entity.IsApproved);
+
+            _navSyncService?.InvalidateSchemeCaches(entity.SchemeCode);
+            if (entity.IsApproved && _navSyncService != null)
+            {
+                await _navSyncService.SyncApprovedSchemeAsync(entity.SchemeCode, ct);
+                var refreshed = await _unitOfWork.SchemeEnrollments.GetBySchemeCodeAsync(entity.SchemeCode);
+                if (refreshed != null)
+                    entity = refreshed;
+            }
 
             return MapToDto(entity);
         }

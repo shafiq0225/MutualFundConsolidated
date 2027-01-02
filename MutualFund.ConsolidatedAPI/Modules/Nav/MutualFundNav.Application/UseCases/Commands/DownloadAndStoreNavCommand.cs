@@ -1,16 +1,14 @@
 using System.Security.Cryptography;
 using System.Text;
-using Dapper;
+using MutualFundNav.Application.Services;
 using MutualFundNav.Domain.Common;
 using MutualFundNav.Domain.Contracts;
 using MutualFundNav.Domain.Entities;
 using MutualFundNav.Domain.Enums;
 using MutualFundNav.Domain.Interfaces;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.DependencyInjection;
 using MutualFund.Investment.Application.Portfolio.Commands;
-using MySqlConnector;
 
 namespace MutualFundNav.Application.UseCases.Commands
 {
@@ -216,151 +214,19 @@ namespace MutualFundNav.Application.UseCases.Commands
         {
             try
             {
-                using var scope = _serviceProvider.CreateScope();
-                var schemeUow = scope.ServiceProvider.GetService<MutualFund.Scheme.Domain.Interfaces.IUnitOfWork>();
-                if (schemeUow == null)
-                {
-                    _logger.LogWarning("Scheme IUnitOfWork is not available. Skipping direct sync.");
-                    return;
-                }
-
                 _logger.LogInformation("Directly synchronizing detailed schemes from NAV file in-process...");
-
-                var approvedSchemes = await schemeUow.SchemeEnrollments.GetApprovedSchemesAsync();
-                var approvedCodes = approvedSchemes.Select(s => s.SchemeCode).ToHashSet(StringComparer.OrdinalIgnoreCase);
-
-                if (approvedCodes.Count == 0)
+                var syncService = _serviceProvider.GetService<SchemeNavSyncService>();
+                if (syncService == null)
                 {
-                    _logger.LogInformation("No approved schemes found for direct sync.");
+                    _logger.LogWarning("SchemeNavSyncService is not available. Skipping direct sync.");
                     return;
                 }
 
-                var lines = fileContent.Split(new[] { '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries);
-                var toInsert = new List<MutualFund.Scheme.Domain.Entities.DetailedScheme>();
-                var fundNamesByScheme = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-                var receivedAt = DateTime.Now;
-                string currentFundName = string.Empty;
-                string currentFundCode = string.Empty;
-
-                foreach (var line in lines)
-                {
-                    var trimmed = line.Trim();
-                    if (string.IsNullOrWhiteSpace(trimmed)) continue;
-
-                    if (!trimmed.Contains(';'))
-                    {
-                        currentFundName = trimmed;
-                        currentFundCode = MutualFund.Scheme.Domain.Helpers.FundCodeGenerator.Generate(currentFundName);
-                        continue;
-                    }
-
-                    var parts = trimmed.Split(';');
-                    if (parts.Length < 6) continue;
-
-                    var schemeCode = parts[0].Trim();
-                    if (!approvedCodes.Contains(schemeCode)) continue;
-
-                    if (!string.IsNullOrWhiteSpace(currentFundName))
-                    {
-                        fundNamesByScheme[schemeCode] = currentFundName;
-                    }
-
-                    DateTime recordNavDate = targetDate.Date;
-                    var dateStr = parts[parts.Length - 1].Trim();
-                    if (DateTime.TryParseExact(dateStr,
-                            new[] { "dd-MMM-yyyy", "dd-MM-yyyy", "yyyy-MM-dd" },
-                            System.Globalization.CultureInfo.InvariantCulture,
-                            System.Globalization.DateTimeStyles.None,
-                            out var parsedDate))
-                    {
-                        recordNavDate = parsedDate.Date;
-                    }
-
-                    if (await schemeUow.DetailedSchemes.ExistsBySchemeCodeAndDateAsync(schemeCode, recordNavDate))
-                    {
-                        continue;
-                    }
-
-                    var navStr = parts[parts.Length - 2].Trim();
-                    if (!decimal.TryParse(navStr,
-                            System.Globalization.NumberStyles.Any,
-                            System.Globalization.CultureInfo.InvariantCulture,
-                            out var nav))
-                    {
-                        continue;
-                    }
-
-                    var enrollment = approvedSchemes.First(s => s.SchemeCode == schemeCode);
-
-                    toInsert.Add(new MutualFund.Scheme.Domain.Entities.DetailedScheme
-                    {
-                        FundCode = currentFundCode,
-                        FundName = currentFundName,
-                        SchemeCode = schemeCode,
-                        SchemeName = parts[3].Trim(),
-                        IsApproved = enrollment.IsApproved,
-                        Nav = nav,
-                        NavDate = recordNavDate,
-                        ReceivedAt = receivedAt
-                    });
-                }
-
-                if (toInsert.Count > 0)
-                {
-                    await schemeUow.DetailedSchemes.AddRangeAsync(toInsert);
-                    await schemeUow.CompleteAsync();
-                    _logger.LogInformation("Directly inserted {Count} records into DetailedSchemes.", toInsert.Count);
-                }
-                else
-                {
-                    _logger.LogInformation("No new detailed schemes to insert.");
-                }
-
-                await BackfillSchemeEnrollmentFundNamesAsync(scope.ServiceProvider, fundNamesByScheme);
-
-                // Always invalidate navcomparison_daily cache after sync
-                var memoryCache = _serviceProvider.GetService<Microsoft.Extensions.Caching.Memory.IMemoryCache>();
-                memoryCache?.Remove("navcomparison_daily");
-                _logger.LogInformation("Invalidated 'navcomparison_daily' cache after NAV sync.");
+                await syncService.SyncNavFileContentAsync(targetDate, fileContent);
             }
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Failed to perform direct in-process scheme synchronization.");
-            }
-        }
-
-        private async Task BackfillSchemeEnrollmentFundNamesAsync(
-            IServiceProvider sp,
-            Dictionary<string, string> fundNamesByScheme)
-        {
-            if (fundNamesByScheme.Count == 0) return;
-
-            var connStr = sp.GetService<IConfiguration>()?.GetConnectionString("DefaultConnection");
-            if (string.IsNullOrWhiteSpace(connStr)) return;
-
-            var updates = fundNamesByScheme
-                .Where(kv => !string.IsNullOrWhiteSpace(kv.Value))
-                .Select(kv => new { SchemeCode = kv.Key, FundName = kv.Value })
-                .ToList();
-
-            if (updates.Count == 0) return;
-
-            try
-            {
-                using var conn = new MySqlConnection(connStr);
-                await conn.OpenAsync();
-                var affected = await conn.ExecuteAsync(
-                    @"UPDATE schemeenrollments
-                      SET FundName = @FundName
-                      WHERE SchemeCode = @SchemeCode
-                        AND (FundName IS NULL OR FundName <> @FundName)",
-                    updates);
-                if (affected > 0)
-                    _logger.LogInformation("Backfilled FundName for {Count} scheme enrollment row(s).", affected);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Non-fatal error backfilling schemeenrollments.FundName");
             }
         }
 
