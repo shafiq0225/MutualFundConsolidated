@@ -33,27 +33,53 @@ import { HoldingDto } from '../../core/models/holding.model';
 import { AuthFamilyMemberDto } from '../../core/models/auth-family.model';
 import { LoadingSpinnerComponent } from '../../shared/components/loading-spinner/loading-spinner.component';
 
-type PeriodKey = 'yesterday' | 'thisWeek' | 'oneMonth' | 'oneYear';
+type PeriodKey =
+  | 'yesterday'
+  | 'thisWeek'
+  | 'oneMonth'
+  | 'oneYear'
+  | 'twoYear'
+  | 'threeYear'
+  | 'fiveYear'
+  | 'tenYear';
+
+export type PeriodScopeTab = 'all' | 'short' | 'long';
+type PeriodGroup = 'short' | 'long';
 
 interface PeriodDef {
   key: PeriodKey;
   label: string;
   color: string;
+  group: PeriodGroup;
 }
 
 const PERIODS: PeriodDef[] = [
-  { key: 'yesterday', label: 'Yesterday', color: '#C08A2E' },
-  { key: 'thisWeek', label: 'This Week', color: '#5C6EA8' },
-  { key: 'oneMonth', label: '1 Month', color: '#7FD1B9' },
-  { key: 'oneYear', label: '1 Year', color: '#E8A38E' }
+  { key: 'yesterday', label: 'Yesterday', color: '#C08A2E', group: 'short' },
+  { key: 'thisWeek',  label: 'This Week', color: '#798CE0', group: 'short' },
+  { key: 'oneMonth',  label: '1 Month',   color: '#25A695', group: 'short' },
+  { key: 'oneYear',   label: '1 Year',    color: '#DF7452', group: 'short' },
+  { key: 'twoYear',   label: '2 Years',   color: '#3A96DD', group: 'long'  },
+  { key: 'threeYear', label: '3 Years',   color: '#9D79D6', group: 'long'  },
+  { key: 'fiveYear',  label: '5 Years',   color: '#D46A92', group: 'long'  },
+  { key: 'tenYear',   label: '10 Years',  color: '#78A646', group: 'long'  }
 ];
 
+interface PeriodPointInput {
+  def: PeriodDef;
+  hasData: boolean;
+  value: number;
+  cagr?: number;
+  note?: string;
+}
+
 interface DonutArc {
+  key: PeriodKey;
   dasharray: string;
   dashoffset: number;
   color: string;
-  label?: string;
-  value?: string;
+  label: string;
+  value: string;
+  note?: string;
 }
 
 interface DonutModel {
@@ -66,15 +92,20 @@ interface DonutModel {
 }
 
 interface LegendItem {
+  key: PeriodKey;
   color: string;
   label: string;
   text: string;
+  hasData: boolean;
   positive: boolean;
+  note?: string;
+  cagrText?: string;
 }
 
 interface PeriodDonut {
   donut: DonutModel;
   legend: LegendItem[];
+  emptyNote?: string;
 }
 
 /** A per-scheme aggregated card ready for display. */
@@ -138,6 +169,10 @@ export class InvestorComponent implements OnInit {
       this.loadAnalyseData();
     }
   }
+
+  // Cover & Scheme card period tabs
+  coverPeriodTab: PeriodScopeTab = 'all';
+  schemePeriodTab: PeriodScopeTab = 'all';
 
   // Cover donuts
   coverReturns: PeriodDonut | null = null;
@@ -260,22 +295,69 @@ export class InvestorComponent implements OnInit {
   private compareVisibleValues: Array<Array<number | null>> = [];
   private compareLoadSeq = 0;
 
-  // Instant hover tooltip state
-  activeTooltip: { label: string; value: string; color: string; x: number; y: number } | null = null;
+  // Instant hover tooltip & synchronized slice/row highlight state
+  hoveredChartId: string | null = null;
+  hoveredPeriodKey: PeriodKey | null = null;
+  hoveredPeriodHasData = true;
+  activeTooltip: { label: string; value: string; color: string; note?: string; x: number; y: number } | null = null;
 
-  onArcHover(event: MouseEvent, arc: DonutArc): void {
+  onArcHover(event: MouseEvent, arc: DonutArc, chartId?: string): void {
     if (!arc.label || !arc.value) return;
+    this.hoveredChartId = chartId ?? null;
+    this.hoveredPeriodKey = arc.key;
+    this.hoveredPeriodHasData = true;
     this.activeTooltip = {
       label: arc.label,
       value: arc.value,
       color: arc.color,
+      note: arc.note,
+      x: event.clientX,
+      y: event.clientY
+    };
+  }
+
+  onLegendHover(event: MouseEvent, item: LegendItem, chartId: string): void {
+    this.hoveredChartId = chartId;
+    this.hoveredPeriodKey = item.key;
+    this.hoveredPeriodHasData = item.hasData;
+    const note = item.note ?? (item.cagrText ? `CAGR ${item.cagrText.replace(/[()]/g, '')}` : undefined);
+    this.activeTooltip = {
+      label: item.label,
+      value: item.text,
+      color: item.color,
+      note,
       x: event.clientX,
       y: event.clientY
     };
   }
 
   onArcLeave(): void {
+    this.hoveredChartId = null;
+    this.hoveredPeriodKey = null;
+    this.hoveredPeriodHasData = true;
     this.activeTooltip = null;
+  }
+
+  isArcActive(chartId: string, key: PeriodKey): boolean {
+    return this.hoveredChartId === chartId && this.hoveredPeriodKey === key;
+  }
+
+  isArcDimmed(chartId: string, key: PeriodKey): boolean {
+    return this.hoveredPeriodHasData && this.hoveredChartId === chartId && this.hoveredPeriodKey !== null && this.hoveredPeriodKey !== key;
+  }
+
+  setCoverPeriodTab(tab: PeriodScopeTab): void {
+    if (this.coverPeriodTab === tab) return;
+    this.coverPeriodTab = tab;
+    this.onArcLeave();
+    this.buildCoverDonuts();
+  }
+
+  setSchemePeriodTab(tab: PeriodScopeTab): void {
+    if (this.schemePeriodTab === tab) return;
+    this.schemePeriodTab = tab;
+    this.onArcLeave();
+    this.buildSchemeCards();
   }
 
   constructor(
@@ -442,6 +524,140 @@ export class InvestorComponent implements OnInit {
     this.buildSchemeCards();
   }
 
+  private periodsForTab(tab: PeriodScopeTab): PeriodDef[] {
+    if (tab === 'short') return PERIODS.filter(p => p.group === 'short');
+    if (tab === 'long') return PERIODS.filter(p => p.group === 'long');
+    return PERIODS;
+  }
+
+  private formatMonthYear(raw?: string | null): string | undefined {
+    const trimmed = (raw || '').trim();
+    if (!trimmed) return undefined;
+    const parts = trimmed.split(/\s+/);
+    if (parts.length === 3 && /^\d{4}$/.test(parts[2])) {
+      return `${parts[1]} '${parts[2].slice(-2)}`;
+    }
+    return trimmed;
+  }
+
+  private formatPeriodNote(hasData: boolean, label: string, raw?: string | null): string | undefined {
+    const trimmed = (raw || '').trim();
+    if (!hasData) {
+      const mmmYy = this.formatMonthYear(trimmed);
+      return mmmYy ? `Requires ${label} history (held since ${mmmYy})` : `Requires ${label} holding history`;
+    }
+    if (!trimmed) return undefined;
+    if (/^(Includes|Based on|Since Inception)/i.test(trimmed)) {
+      return trimmed;
+    }
+    if (/^\d+\s+of\s+\d+\s+schemes$/i.test(trimmed)) {
+      return `Based on ${trimmed}`;
+    }
+    const mmmYy = this.formatMonthYear(trimmed);
+    return mmmYy ? `Since ${mmmYy}` : trimmed;
+  }
+
+  private buildPeriodInputs(
+    sources: Array<{ source: MemberSummaryDto | HoldingCardDto; weight: number }>,
+    activeDefs: PeriodDef[]
+  ): { pctItems: PeriodPointInput[]; amtItems: PeriodPointInput[] } {
+    const pctItems: PeriodPointInput[] = [];
+    const amtItems: PeriodPointInput[] = [];
+
+    activeDefs.forEach(p => {
+      let hasAnyPreExisting = false;
+      let hasFullPeriodLot = false;
+      let totalAmt = 0;
+      let totalBase = 0;
+      let weightedPct = 0;
+      let fallbackWeight = 0;
+      let totalNewBase = 0;
+      let totalNewGain = 0;
+      let weightedCagr = 0;
+      let cagrWeight = 0;
+      let partialRaw: string | undefined;
+      let sinceInceptionRaw: string | undefined;
+      let sinceInceptionBase = 0;
+      let earliestRaw: string | undefined;
+      let earliestTs = Number.POSITIVE_INFINITY;
+      let hasInPeriodCashflow = false;
+
+      sources.forEach(({ source, weight: w }) => {
+        const r = this.returnOf(source, p.key);
+        if (!r) return;
+        if (!r.hasData) {
+          if (r.actualFromDate) {
+            const parsed = Date.parse(r.actualFromDate);
+            if (!Number.isNaN(parsed) && parsed < earliestTs) {
+              earliestTs = parsed;
+              earliestRaw = r.actualFromDate;
+            } else if (!earliestRaw) {
+              earliestRaw = r.actualFromDate;
+            }
+          }
+          // Lots bought after period start still contribute their in-period P&L and BaseCapital when pre-existing lots exist.
+          if ((r.baseCapital ?? 0) > 0) {
+            hasInPeriodCashflow = true;
+            totalNewBase += r.baseCapital!;
+            totalNewGain += r.periodGainAmount;
+          }
+          return;
+        }
+        hasAnyPreExisting = true;
+        totalAmt += r.periodGainAmount;
+        const b = r.baseCapital ?? 0;
+        if (b > 0) {
+          totalBase += b;
+        } else {
+          weightedPct += r.returnPercent * w;
+          fallbackWeight += w;
+        }
+        if (r.isPartialPeriod) {
+          hasInPeriodCashflow = true;
+          const noteTxt = r.actualFromDate ?? '';
+          if (/^Since Inception/i.test(noteTxt)) {
+            sinceInceptionBase += b;
+            if (!sinceInceptionRaw) sinceInceptionRaw = noteTxt;
+          } else if (noteTxt && !partialRaw) {
+            partialRaw = noteTxt;
+          }
+        } else {
+          hasFullPeriodLot = true;
+        }
+        if (!r.isPartialPeriod && (r.cagrPercent ?? 0) !== 0 && p.group === 'long') {
+          weightedCagr += (r.cagrPercent ?? 0) * (b > 0 ? b : w);
+          cagrWeight += b > 0 ? b : w;
+        }
+      });
+
+      const hasAnyData = hasAnyPreExisting;
+      const combinedAmt = hasAnyData ? (totalAmt + totalNewGain) : 0;
+      const combinedBase = totalBase + totalNewBase;
+      const valPct = !hasAnyData
+        ? 0
+        : combinedBase > 0
+          ? (combinedAmt / combinedBase) * 100
+          : (fallbackWeight > 0 ? weightedPct / fallbackWeight : 0);
+
+      const effectiveNewBase = totalNewBase + (hasFullPeriodLot ? sinceInceptionBase : 0);
+      if (hasAnyData && !partialRaw) {
+        if (!hasFullPeriodLot && sinceInceptionRaw) {
+          partialRaw = sinceInceptionRaw;
+        } else if (hasInPeriodCashflow && effectiveNewBase > 0) {
+          partialRaw = `Includes ₹${Math.round(effectiveNewBase).toLocaleString('en-IN')} invested in period`;
+        }
+      }
+
+      const note = this.formatPeriodNote(hasAnyData, p.label, hasAnyData ? partialRaw : earliestRaw);
+      const cagr = hasAnyData && !hasInPeriodCashflow && cagrWeight > 0 ? weightedCagr / cagrWeight : undefined;
+
+      pctItems.push({ def: p, hasData: hasAnyData, value: valPct, cagr, note });
+      amtItems.push({ def: p, hasData: hasAnyData, value: combinedAmt, note });
+    });
+
+    return { pctItems, amtItems };
+  }
+
   private buildCoverDonuts(): void {
     if (!this.overview) {
       this.coverReturns = null;
@@ -449,37 +665,14 @@ export class InvestorComponent implements OnInit {
       return;
     }
 
-    const pct: number[] = [];
-    const amt: number[] = [];
+    const activeDefs = this.periodsForTab(this.coverPeriodTab);
+    const sources = this.selectedUserId === 'family'
+      ? (this.overview.members ?? []).map(m => ({ source: m as MemberSummaryDto, weight: m.totalInvested }))
+      : (this.currentMember ? [{ source: this.currentMember, weight: this.currentMember.totalInvested || 1 }] : []);
 
-    if (this.selectedUserId === 'family') {
-      const members = this.overview.members ?? [];
-      PERIODS.forEach(p => {
-        let totalAmt = 0;
-        let weightedPct = 0;
-        let weight = 0;
-        members.forEach(m => {
-          const r = this.returnOf(m, p.key);
-          if (r?.hasData) {
-            totalAmt += r.periodGainAmount;
-            weightedPct += r.returnPercent * m.totalInvested;
-            weight += m.totalInvested;
-          }
-        });
-        amt.push(totalAmt);
-        pct.push(weight > 0 ? weightedPct / weight : 0);
-      });
-    } else {
-      const member = this.currentMember;
-      PERIODS.forEach(p => {
-        const r = member ? this.returnOf(member, p.key) : null;
-        pct.push(r?.hasData ? r.returnPercent : 0);
-        amt.push(r?.hasData ? r.periodGainAmount : 0);
-      });
-    }
-
-    this.coverReturns = this.buildPeriodDonut(pct, true, 100, 13);
-    this.coverPnl = this.buildPeriodDonut(amt, false, 100, 13);
+    const { pctItems, amtItems } = this.buildPeriodInputs(sources, activeDefs);
+    this.coverReturns = this.buildPeriodDonut(pctItems, true, 118, 14, false);
+    this.coverPnl = this.buildPeriodDonut(amtItems, false, 118, 14, false);
   }
 
   private buildSchemeCards(): void {
@@ -496,6 +689,7 @@ export class InvestorComponent implements OnInit {
       else groups.set(c.schemeCode, [c]);
     });
 
+    const activeDefs = this.periodsForTab(this.schemePeriodTab);
     const cards: SchemeCardVm[] = [];
     groups.forEach((list, schemeCode) => {
       const val = this.aggregateValuation(list);
@@ -506,24 +700,8 @@ export class InvestorComponent implements OnInit {
       const gainPercent = invested > 0 ? (gain / invested) * 100 : 0;
 
       const owners = Array.from(new Set(list.map(c => c.investorName)));
-
-      const pct: number[] = [];
-      const amt: number[] = [];
-      PERIODS.forEach(p => {
-        let totalAmt = 0;
-        let weightedPct = 0;
-        let weight = 0;
-        list.forEach(c => {
-          const r = this.returnOf(c, p.key);
-          if (r?.hasData) {
-            totalAmt += r.periodGainAmount;
-            weightedPct += r.returnPercent * c.investedAmount;
-            weight += c.investedAmount;
-          }
-        });
-        amt.push(totalAmt);
-        pct.push(weight > 0 ? weightedPct / weight : 0);
-      });
+      const sources = list.map(c => ({ source: c as HoldingCardDto, weight: c.investedAmount }));
+      const { pctItems, amtItems } = this.buildPeriodInputs(sources, activeDefs);
 
       const yesterdayReturn = this.returnOf(list[0], 'yesterday');
 
@@ -543,20 +721,27 @@ export class InvestorComponent implements OnInit {
             continue;
           }
           let totalGain = 0;
+          let totalBase = 0;
           let weightedPct = 0;
           let weight = 0;
           list.forEach(c => {
             const rec = c.progressiveDailyReturns?.[k];
             if (rec && !rec.isHoliday) {
               totalGain += rec.periodGainAmount;
-              weightedPct += rec.returnPercent * c.investedAmount;
-              weight += c.investedAmount;
+              if ((rec.baseCapital ?? 0) > 0) {
+                totalBase += rec.baseCapital!;
+              } else {
+                weightedPct += rec.returnPercent * c.investedAmount;
+                weight += c.investedAmount;
+              }
             }
           });
           progressiveRecords.push({
             ...baseRec,
             periodGainAmount: Math.round(totalGain * 100) / 100,
-            returnPercent: weight > 0 ? Math.round((weightedPct / weight) * 100) / 100 : baseRec.returnPercent,
+            returnPercent: totalBase > 0
+              ? Math.round((totalGain / totalBase) * 10000) / 100
+              : (weight > 0 ? Math.round((weightedPct / weight) * 100) / 100 : baseRec.returnPercent),
             isPositive: totalGain >= 0
           });
         }
@@ -581,8 +766,8 @@ export class InvestorComponent implements OnInit {
         isGain: gain >= 0,
         yesterdayReturn,
         progressiveDailyReturns: progressiveRecords,
-        returns: this.buildPeriodDonut(pct, true, 60, 8),
-        pnl: this.buildPeriodDonut(amt, false, 60, 8)
+        returns: this.buildPeriodDonut(pctItems, true, 70, 8.5, true),
+        pnl: this.buildPeriodDonut(amtItems, false, 70, 8.5, true)
       });
     });
 
@@ -600,39 +785,54 @@ export class InvestorComponent implements OnInit {
 
   // ── Donut / legend construction ───────────────────────────────
   private buildPeriodDonut(
-    values: number[],
+    items: PeriodPointInput[],
     isPercent: boolean,
     size: number,
-    thickness: number
+    thickness: number,
+    isMini = false
   ): PeriodDonut {
     const r = (size - thickness) / 2;
     const cx = size / 2;
     const cy = size / 2;
     const circumference = 2 * Math.PI * r;
-    const totalAbs = values.reduce((s, v) => s + Math.abs(v), 0) || 1;
+    const arcItems = items.filter(it => it.hasData);
+    const totalAbs = arcItems.reduce((s, it) => s + Math.abs(it.value), 0) || 1;
 
     let offset = 0;
-    const arcs: DonutArc[] = values.map((v, i) => {
-      const len = circumference * (Math.abs(v) / totalAbs);
+    const arcs: DonutArc[] = arcItems.map(it => {
+      const len = circumference * (Math.abs(it.value) / totalAbs);
+      const formattedVal = isPercent ? this.signedPct(it.value) : this.signedRupee(it.value);
+      const cagrNote = !it.note && isPercent && it.cagr !== undefined ? `CAGR ${it.cagr.toFixed(1)}% p.a.` : undefined;
       const arc: DonutArc = {
+        key: it.def.key,
         dasharray: `${len} ${circumference - len}`,
         dashoffset: -offset,
-        color: PERIODS[i].color,
-        label: PERIODS[i].label,
-        value: isPercent ? this.signedPct(v) : this.signedRupee(v)
+        color: it.def.color,
+        label: it.def.label,
+        value: formattedVal,
+        note: it.note ?? cagrNote
       };
       offset += len;
       return arc;
     });
 
-    const legend: LegendItem[] = values.map((v, i) => ({
-      color: PERIODS[i].color,
-      label: PERIODS[i].label,
-      text: isPercent ? this.signedPct(v) : this.signedRupee(v),
-      positive: v >= 0
+    const legend: LegendItem[] = arcItems.map(it => ({
+      key: it.def.key,
+      color: it.def.color,
+      label: it.def.label,
+      hasData: true,
+      text: isPercent ? this.signedPct(it.value) : this.signedRupee(it.value),
+      positive: it.value >= 0,
+      note: it.note,
+      cagrText: !it.note && isPercent && it.cagr !== undefined ? `(${it.cagr.toFixed(1)}% p.a.)` : undefined
     }));
 
-    return { donut: { size, thickness, cx, cy, r, arcs }, legend };
+    const emptyNote =
+      arcItems.length === 0
+        ? (items.find(it => !it.hasData && it.note)?.note ?? 'No period data available yet')
+        : undefined;
+
+    return { donut: { size, thickness, cx, cy, r, arcs }, legend, emptyNote };
   }
 
   // ── Formatting helpers (match reference) ──────────────────────
